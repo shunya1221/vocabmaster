@@ -67,30 +67,43 @@
 <body class="bg-slate-100 text-slate-800 font-sans antialiased min-h-screen">
   <div id="root"></div>
 
+  <!-- ================================================================= -->
+  <!-- ★ Firebase 初期化スクリプト -->
+  <!-- ================================================================= -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
-    import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import {
+      getAuth,
+      createUserWithEmailAndPassword,
+      signInWithEmailAndPassword,
+      sendPasswordResetEmail,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
     import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 
-const firebaseConfig = {
-  apiKey: "AIzaSyB1sg3_MbJRrFb6YSUqPIGCz3WHfV5pID0",
-  authDomain: "vocabmaster-45174.firebaseapp.com",
-  projectId: "vocabmaster-45174",
-  storageBucket: "vocabmaster-45174.firebasestorage.app",
-  messagingSenderId: "143154233099",
-  appId: "1:143154233099:web:0bacea8874eff2a5f62c0e"
-};
-    
+    // ▼ ここだけご自身の firebaseConfig に書き換えてください ▼
+  const firebaseConfig = {
+    apiKey: "AIzaSyB1sg3_MbJRrFb6YSUqPIGCz3WHfV5pID0",
+    authDomain: "vocabmaster-45174.firebaseapp.com",
+    projectId: "vocabmaster-45174",
+    storageBucket: "vocabmaster-45174.firebasestorage.app",
+    messagingSenderId: "143154233099",
+    appId: "1:143154233099:web:0bacea8874eff2a5f62c0e"
+  };
+    // ▲ 書き換えはここまで ▲
+
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
     const db = getFirestore(app);
-    const provider = new GoogleAuthProvider();
 
     // React側（text/babel）から安全に呼び出せるようにブリッジを公開
     window.FirebaseBridge = {
       auth,
       db,
-      loginWithGoogle: () => signInWithPopup(auth, provider),
+      registerWithEmail: (email, password) => createUserWithEmailAndPassword(auth, email, password),
+      loginWithEmail: (email, password) => signInWithEmailAndPassword(auth, email, password),
+      resetPassword: (email) => sendPasswordResetEmail(auth, email),
       logout: () => signOut(auth),
       onAuthChange: (callback) => onAuthStateChanged(auth, callback),
       saveDecksToCloud: async (uid, decks) => {
@@ -161,6 +174,31 @@ const firebaseConfig = {
       all: { name: "テストモード", desc: "習得・未習得に関係なく全出題", badge: "bg-indigo-100 text-indigo-800 border-indigo-200" }
     };
 
+    // Firebase Auth エラーコードの日本語変換
+    const getAuthErrorMessage = (error) => {
+      const code = error?.code || '';
+      switch (code) {
+        case 'auth/invalid-email':
+          return 'メールアドレスの形式が正しくありません。';
+        case 'auth/user-disabled':
+          return 'このアカウントは無効化されています。';
+        case 'auth/user-not-found':
+        case 'auth/wrong-password':
+        case 'auth/invalid-credential':
+          return 'メールアドレスまたはパスワードが間違っています。';
+        case 'auth/email-already-in-use':
+          return 'このメールアドレスはすでに登録されています。ログインをお試しください。';
+        case 'auth/weak-password':
+          return 'パスワードは6文字以上で設定してください。';
+        case 'auth/too-many-requests':
+          return '試行回数が多すぎます。しばらく時間をおいてから再度お試しください。';
+        case 'auth/operation-not-allowed':
+          return 'Firebaseコンソールで「メール/パスワード」ログインが有効になっていません。';
+        default:
+          return error?.message || '認証エラーが発生しました。';
+      }
+    };
+
     // --- SVG ICONS COMPONENTS ---
     const IconPlus = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>;
     const IconTrash = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>;
@@ -177,6 +215,7 @@ const firebaseConfig = {
     const IconLayers = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" /></svg>;
     const IconSparkles = () => <svg className="w-6 h-6 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" /></svg>;
     const IconCloud = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" /></svg>;
+    const IconMail = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>;
 
     // Utility TTS Speak
     const speakText = (text, lang = 'en-US') => {
@@ -199,6 +238,8 @@ const firebaseConfig = {
       // Firebase Auth & Sync States
       const [user, setUser] = useState(null);
       const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'loading' | 'saving' | 'saved' | 'error'
+      const [authModalOpen, setAuthModalOpen] = useState(false);
+
       const isCloudReadyRef = useRef(false);
       const skipNextCloudSaveRef = useRef(false);
       const latestDecksRef = useRef(decks);
@@ -230,16 +271,15 @@ const firebaseConfig = {
             isCloudReadyRef.current = false;
 
             if (currentUser) {
+              setAuthModalOpen(false);
               setSyncStatus('loading');
               try {
                 const cloudDecks = await fb.loadDecksFromCloud(currentUser.uid);
                 if (Array.isArray(cloudDecks)) {
-                  // クラウドにデータがあれば画面に反映
                   skipNextCloudSaveRef.current = true;
                   setDecks(cloudDecks);
                   setSyncStatus('saved');
                 } else {
-                  // 初回ログインでクラウドが空の場合、ローカルにデータがあればそのままクラウドへ移行
                   if (latestDecksRef.current.length > 0) {
                     await fb.saveDecksToCloud(currentUser.uid, latestDecksRef.current);
                   }
@@ -287,21 +327,10 @@ const firebaseConfig = {
             console.error('クラウド保存エラー:', err);
             setSyncStatus('error');
           }
-        }, 800); // 連続操作時は0.8秒まとめてから保存
+        }, 800);
 
         return () => clearTimeout(timer);
       }, [decks, user]);
-
-      // Google Login / Logout Handlers
-      const handleGoogleLogin = async () => {
-        if (!window.FirebaseBridge) return;
-        try {
-          await window.FirebaseBridge.loginWithGoogle();
-        } catch (err) {
-          console.error(err);
-          alert('ログインに失敗しました: ' + err.message);
-        }
-      };
 
       const handleLogout = async () => {
         if (!window.FirebaseBridge) return;
@@ -495,12 +524,9 @@ const firebaseConfig = {
                 {/* Cloud Login / User Status */}
                 {user ? (
                   <div className="flex items-center space-x-2">
-                    <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-                      {user.photoURL ? (
-                        <img src={user.photoURL} alt="" className="w-5 h-5 rounded-full" />
-                      ) : (
-                        <IconCloud />
-                      )}
+                    <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs" title={user.email}>
+                      <IconCloud />
+                      <span className="hidden sm:inline text-slate-600 max-w-[140px] truncate">{user.email}</span>
                       <span className={`font-semibold ${
                         syncStatus === 'error' ? 'text-rose-600' :
                         syncStatus === 'saving' || syncStatus === 'loading' ? 'text-amber-600' :
@@ -522,11 +548,11 @@ const firebaseConfig = {
                   </div>
                 ) : (
                   <button
-                    onClick={handleGoogleLogin}
+                    onClick={() => setAuthModalOpen(true)}
                     className="px-3 py-1.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-500 rounded-lg shadow-sm transition flex items-center space-x-1.5"
                   >
-                    <IconCloud />
-                    <span>Googleログイン</span>
+                    <IconMail />
+                    <span>ログイン / 登録</span>
                   </button>
                 )}
               </div>
@@ -570,6 +596,11 @@ const firebaseConfig = {
             )}
           </main>
 
+          {/* Modal: Email Login / Register */}
+          {authModalOpen && (
+            <AuthModal onClose={() => setAuthModalOpen(false)} />
+          )}
+
           {/* Modal: Create/Edit Deck */}
           {deckModalOpen && (
             <DeckModal 
@@ -594,6 +625,163 @@ const firebaseConfig = {
               VocabMaster &copy; {new Date().getFullYear()} - 自分だけの単語帳を作成・暗記学習
             </div>
           </footer>
+        </div>
+      );
+    }
+
+    // --- MODAL: EMAIL AUTH (LOGIN / REGISTER / RESET PASSWORD) ---
+    function AuthModal({ onClose }) {
+      const [mode, setMode] = useState('login'); // 'login' | 'register'
+      const [email, setEmail] = useState('');
+      const [password, setPassword] = useState('');
+      const [loading, setLoading] = useState(false);
+      const [errorMsg, setErrorMsg] = useState('');
+      const [infoMsg, setInfoMsg] = useState('');
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        setErrorMsg('');
+        setInfoMsg('');
+
+        if (!window.FirebaseBridge) {
+          setErrorMsg('Firebaseがまだ読み込まれていません。少し待ってから再度お試しください。');
+          return;
+        }
+
+        setLoading(true);
+        try {
+          if (mode === 'login') {
+            await window.FirebaseBridge.loginWithEmail(email.trim(), password);
+          } else {
+            await window.FirebaseBridge.registerWithEmail(email.trim(), password);
+          }
+          // 成功時は onAuthChange が発火して自動的にモーダルが閉じます
+        } catch (err) {
+          console.error(err);
+          setErrorMsg(getAuthErrorMessage(err));
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      const handleResetPassword = async () => {
+        setErrorMsg('');
+        setInfoMsg('');
+        if (!email.trim()) {
+          setErrorMsg('パスワード再設定メールを送るには、先にメールアドレスを入力してください。');
+          return;
+        }
+        setLoading(true);
+        try {
+          await window.FirebaseBridge.resetPassword(email.trim());
+          setInfoMsg('パスワード再設定用のメールを送信しました。受信トレイを確認してください。');
+        } catch (err) {
+          console.error(err);
+          setErrorMsg(getAuthErrorMessage(err));
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      return (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-5">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+              <div className="flex items-center space-x-2">
+                <IconCloud />
+                <h3 className="font-bold text-lg text-slate-800">クラウド同期アカウント</h3>
+              </div>
+              <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600"><IconX /></button>
+            </div>
+
+            {/* タブ切り替え */}
+            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => { setMode('login'); setErrorMsg(''); setInfoMsg(''); }}
+                className={`py-2 text-xs font-bold rounded-lg transition ${
+                  mode === 'login' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                ログイン
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMode('register'); setErrorMsg(''); setInfoMsg(''); }}
+                className={`py-2 text-xs font-bold rounded-lg transition ${
+                  mode === 'register' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                新規登録
+              </button>
+            </div>
+
+            {errorMsg && (
+              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl font-medium">
+                {errorMsg}
+              </div>
+            )}
+
+            {infoMsg && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-xl font-medium">
+                {infoMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">メールアドレス</label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="example@email.com"
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  パスワード {mode === 'register' && <span className="text-slate-400 font-normal">（6文字以上）</span>}
+                </label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  minLength={6}
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  required
+                />
+              </div>
+
+              {mode === 'login' && (
+                <div className="text-right">
+                  <button
+                    type="button"
+                    onClick={handleResetPassword}
+                    disabled={loading}
+                    className="text-xs text-brand-600 hover:underline font-medium"
+                  >
+                    パスワードを忘れた場合
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 text-sm font-bold text-white bg-brand-600 hover:bg-brand-500 disabled:bg-slate-300 rounded-xl shadow transition"
+              >
+                {loading ? '処理中...' : (mode === 'login' ? 'ログインして同期する' : 'アカウントを作成して同期する')}
+              </button>
+            </form>
+
+            <p className="text-[11px] text-slate-400 text-center">
+              同じメールアドレスでログインすると、PCとスマホで単語帳データが自動同期されます。
+            </p>
+          </div>
         </div>
       );
     }
@@ -636,7 +824,6 @@ const firebaseConfig = {
                   key={deck.id}
                   className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition flex flex-col overflow-hidden"
                 >
-                  {/* Color Header Bar */}
                   <div className={`h-2 ${theme.bgClass}`} style={theme.bgStyle} />
                   
                   <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
@@ -669,7 +856,6 @@ const firebaseConfig = {
                       </p>
                     </div>
 
-                    {/* Progress */}
                     <div className="space-y-1.5">
                       <div className="flex justify-between text-xs text-slate-500 font-medium">
                         <span>進捗率 (習得済み)</span>
@@ -683,7 +869,6 @@ const firebaseConfig = {
                       </div>
                     </div>
 
-                    {/* Action Buttons */}
                     <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
                       <button
                         onClick={() => onSelectManageDeck(deck.id)}
@@ -710,7 +895,6 @@ const firebaseConfig = {
             })}
           </div>
 
-          {/* Reset button at bottom */}
           <div className="pt-8 text-center">
             <button 
               onClick={onResetData}
@@ -781,7 +965,6 @@ const firebaseConfig = {
 
       return (
         <div className="space-y-6">
-          {/* Header & Back Navigation */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
             <div className="flex items-center space-x-3">
               <button 
@@ -828,7 +1011,6 @@ const firebaseConfig = {
             </div>
           </div>
 
-          {/* Search & Filter Bar */}
           <div className="flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
               <input 
@@ -876,7 +1058,6 @@ const firebaseConfig = {
             </div>
           </div>
 
-          {/* Cards List Table */}
           {filteredCards.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
               <p className="text-base font-medium">該当する単語カードが見つかりません</p>
