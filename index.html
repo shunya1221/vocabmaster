@@ -194,7 +194,7 @@
       const handleDeleteDeck = (deckId) => {
         if (confirm('このカードセットを削除してもよろしいですか？（含まれる単語も全て削除されます）')) {
           setDecks(prev => prev.filter(d => d.id !== deckId));
-          if (activeDeckId === deckId) {
+          if (activeFDeckId === deckId) {
             setActiveDeckId(null);
             setCurrentView('deck-list');
           }
@@ -329,7 +329,7 @@
                 className="flex items-center space-x-2 cursor-pointer select-none"
                 onClick={() => { setCurrentView('deck-list'); setActiveDeckId(null); }}
               >
-                <img src="icon.png" alt="VocabMaster Logo" className="w-10 h-10 rounded-xl object-cover shadow-md" />
+                <img src="icon.ico" alt="VocabMaster Logo" className="w-10 h-10 rounded-xl object-cover shadow-md" />
                 <div>
                   <h1 className="font-bold text-lg leading-none text-slate-800">VocabMaster</h1>
                   <p className="text-xs text-slate-500 font-medium">単語フラッシュカード</p>
