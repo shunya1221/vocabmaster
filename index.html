@@ -66,12 +66,77 @@
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans antialiased min-h-screen">
   <div id="root"></div>
-<script type="text/babel">
+
+<script type="module">
+  // Import the functions you need from the SDKs you need
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+  // TODO: Add SDKs for Firebase products that you want to use
+  // https://firebase.google.com/docs/web/setup#available-libraries
+
+  // Your web app's Firebase configuration
+  const firebaseConfig = {
+    apiKey: "AIzaSyB1sg3_MbJRrFb6YSUqPIGCz3WHfV5pID0",
+    authDomain: "vocabmaster-45174.firebaseapp.com",
+    projectId: "vocabmaster-45174",
+    storageBucket: "vocabmaster-45174.firebasestorage.app",
+    messagingSenderId: "143154233099",
+    appId: "1:143154233099:web:0bacea8874eff2a5f62c0e"
+  };
+
+  // Initialize Firebase
+  const app = initializeApp(firebaseConfig);
+</script>
+  
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
+    import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+
+    // ▼ Firebaseコンソールでコピーした設定に書き換えてください ▼
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT.firebasestorage.app",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const provider = new GoogleAuthProvider();
+
+    // React側（text/babel）から安全に呼び出せるようにブリッジを公開
+    window.FirebaseBridge = {
+      auth,
+      db,
+      loginWithGoogle: () => signInWithPopup(auth, provider),
+      logout: () => signOut(auth),
+      onAuthChange: (callback) => onAuthStateChanged(auth, callback),
+      saveDecksToCloud: async (uid, decks) => {
+        const docRef = doc(db, "users", uid, "appData", "main");
+        const cleanData = JSON.parse(JSON.stringify(decks));
+        await setDoc(docRef, {
+          payload: cleanData,
+          updatedAt: Date.now()
+        });
+      },
+      loadDecksFromCloud: async (uid) => {
+        const docRef = doc(db, "users", uid, "appData", "main");
+        const docSnap = await getDoc(docRef);
+        return docSnap.exists() ? docSnap.data().payload : null;
+      }
+    };
+
+    window.dispatchEvent(new Event('firebase-ready'));
+  </script>
+
+  <script type="text/babel">
     const { useState, useEffect, useRef, useMemo } = React;
 
     // --- SAMPLE DEFAULT DECKS ---
-    const DEFAULT_DECKS = [
-    ];
+    const DEFAULT_DECKS = [];
 
     // PRESET COLOR MAP
     const COLOR_MAP = {
@@ -83,7 +148,7 @@
       purple: { bg: 'bg-purple-500', lightBg: 'bg-purple-50', text: 'text-purple-600', border: 'border-purple-200', ring: 'ring-purple-500' }
     };
 
-    // DYNAMIC COLOR RESOLVER (プリセット・任意HEX・カラー名対応)
+    // DYNAMIC COLOR RESOLVER
     const getDeckTheme = (colorInput) => {
       if (COLOR_MAP[colorInput]) {
         const p = COLOR_MAP[colorInput];
@@ -132,6 +197,7 @@
     const IconArrowLeft = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>;
     const IconLayers = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" /></svg>;
     const IconSparkles = () => <svg className="w-6 h-6 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" /></svg>;
+    const IconCloud = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" /></svg>;
 
     // Utility TTS Speak
     const speakText = (text, lang = 'en-US') => {
@@ -151,23 +217,119 @@
         return saved ? JSON.parse(saved) : DEFAULT_DECKS;
       });
 
+      // Firebase Auth & Sync States
+      const [user, setUser] = useState(null);
+      const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'loading' | 'saving' | 'saved' | 'error'
+      const isCloudReadyRef = useRef(false);
+      const skipNextCloudSaveRef = useRef(false);
+      const latestDecksRef = useRef(decks);
+      latestDecksRef.current = decks;
+
       // View state: 'deck-list', 'card-manage', 'study'
       const [currentView, setCurrentView] = useState('deck-list');
       const [activeDeckId, setActiveDeckId] = useState(null);
       
       // Study configurations
-      const [studyFilter, setStudyFilter] = useState('unmastered'); // 'unmastered', 'mastered', 'all'
-      const [studyMode, setStudyMode] = useState('word-to-meaning'); // 'word-to-meaning', 'meaning-to-word'
+      const [studyFilter, setStudyFilter] = useState('unmastered');
+      const [studyMode, setStudyMode] = useState('word-to-meaning');
 
       // Modals
       const [deckModalOpen, setDeckModalOpen] = useState(false);
       const [editingDeck, setEditingDeck] = useState(null);
       const [studySetupModalDeck, setStudySetupModalDeck] = useState(null);
 
-      // Save to localStorage automatically on state change
+      // Firebase 認証状態の監視と初回クラウド読み込み
+      useEffect(() => {
+        let unsubscribe = null;
+
+        const initAuthListener = () => {
+          const fb = window.FirebaseBridge;
+          if (!fb) return;
+
+          unsubscribe = fb.onAuthChange(async (currentUser) => {
+            setUser(currentUser);
+            isCloudReadyRef.current = false;
+
+            if (currentUser) {
+              setSyncStatus('loading');
+              try {
+                const cloudDecks = await fb.loadDecksFromCloud(currentUser.uid);
+                if (Array.isArray(cloudDecks)) {
+                  // クラウドにデータがあれば画面に反映
+                  skipNextCloudSaveRef.current = true;
+                  setDecks(cloudDecks);
+                  setSyncStatus('saved');
+                } else {
+                  // 初回ログインでクラウドが空の場合、ローカルにデータがあればそのままクラウドへ移行
+                  if (latestDecksRef.current.length > 0) {
+                    await fb.saveDecksToCloud(currentUser.uid, latestDecksRef.current);
+                  }
+                  setSyncStatus('saved');
+                }
+                isCloudReadyRef.current = true;
+              } catch (err) {
+                console.error('クラウド読み込みエラー:', err);
+                setSyncStatus('error');
+              }
+            } else {
+              setSyncStatus('idle');
+            }
+          });
+        };
+
+        if (window.FirebaseBridge) {
+          initAuthListener();
+        } else {
+          window.addEventListener('firebase-ready', initAuthListener, { once: true });
+        }
+
+        return () => {
+          if (unsubscribe) unsubscribe();
+        };
+      }, []);
+
+      // Save to localStorage & Cloud automatically on state change
       useEffect(() => {
         localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(decks));
-      }, [decks]);
+
+        if (skipNextCloudSaveRef.current) {
+          skipNextCloudSaveRef.current = false;
+          return;
+        }
+
+        if (!user || !isCloudReadyRef.current || !window.FirebaseBridge) return;
+
+        setSyncStatus('saving');
+        const timer = setTimeout(async () => {
+          try {
+            await window.FirebaseBridge.saveDecksToCloud(user.uid, decks);
+            setSyncStatus('saved');
+          } catch (err) {
+            console.error('クラウド保存エラー:', err);
+            setSyncStatus('error');
+          }
+        }, 800); // 連続操作時は0.8秒まとめてから保存
+
+        return () => clearTimeout(timer);
+      }, [decks, user]);
+
+      // Google Login / Logout Handlers
+      const handleGoogleLogin = async () => {
+        if (!window.FirebaseBridge) return;
+        try {
+          await window.FirebaseBridge.loginWithGoogle();
+        } catch (err) {
+          console.error(err);
+          alert('ログインに失敗しました: ' + err.message);
+        }
+      };
+
+      const handleLogout = async () => {
+        if (!window.FirebaseBridge) return;
+        if (confirm('ログアウトしますか？（クラウド上のデータは保持されます）')) {
+          await window.FirebaseBridge.logout();
+        }
+      };
 
       // Active Deck Getter
       const activeDeck = useMemo(() => {
@@ -194,7 +356,7 @@
       const handleDeleteDeck = (deckId) => {
         if (confirm('このカードセットを削除してもよろしいですか？（含まれる単語も全て削除されます）')) {
           setDecks(prev => prev.filter(d => d.id !== deckId));
-          if (activeFDeckId === deckId) {
+          if (activeDeckId === deckId) {
             setActiveDeckId(null);
             setCurrentView('deck-list');
           }
@@ -232,7 +394,7 @@
         downloadAnchor.remove();
       };
 
-      // Import Data from JSON (自動クレンジング・自由カラー・ID統合付き)
+      // Import Data from JSON
       const handleImportData = (event) => {
         const file = event.target.files[0];
         if (!file) return;
@@ -249,7 +411,6 @@
               }
             }
 
-            // データの補正・整形 (プロパティゆれ＆任意カラーコード保持)
             const sanitizedImport = imported.map((d, index) => {
               const cardsRaw = Array.isArray(d.cards) ? d.cards : (Array.isArray(d.words) ? d.words : []);
               return {
@@ -271,7 +432,6 @@
             });
 
             setDecks(prevDecks => {
-              // カード単位のID重複上書き・統合ヘルパー
               const mergeCards = (prevCards = [], importedCards = []) => {
                 const importedCardMap = new Map(importedCards.map(c => [c.id, c]));
                 const updatedCards = prevCards.map(card => {
@@ -285,7 +445,6 @@
                 return [...updatedCards, ...Array.from(importedCardMap.values())];
               };
 
-              // デッキ単位のID重複上書き・統合処理
               const importedDeckMap = new Map(sanitizedImport.map(d => [d.id, d]));
               const updatedDecks = prevDecks.map(prevDeck => {
                 if (importedDeckMap.has(prevDeck.id)) {
@@ -324,33 +483,73 @@
         <div className="min-h-screen flex flex-col">
           {/* Header */}
           <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
-            <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+            <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
               <div 
-                className="flex items-center space-x-2 cursor-pointer select-none"
+                className="flex items-center space-x-2 cursor-pointer select-none shrink-0"
                 onClick={() => { setCurrentView('deck-list'); setActiveDeckId(null); }}
               >
                 <img src="icon.ico" alt="VocabMaster Logo" className="w-10 h-10 rounded-xl object-cover shadow-md" />
                 <div>
                   <h1 className="font-bold text-lg leading-none text-slate-800">VocabMaster</h1>
-                  <p className="text-xs text-slate-500 font-medium">単語フラッシュカード</p>
+                  <p className="text-xs text-slate-500 font-medium hidden sm:block">単語フラッシュカード</p>
                 </div>
               </div>
 
               {/* Header Right Actions */}
-              <div className="flex items-center space-x-2 sm:space-x-3">
+              <div className="flex items-center space-x-2">
                 <button 
                   onClick={handleExportData}
-                  className="px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors flex items-center space-x-1"
+                  className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors flex items-center space-x-1"
                   title="データをJSONとして書き出し"
                 >
                   <IconDownload />
-                  <span className="hidden sm:inline">バックアップ</span>
+                  <span className="hidden md:inline">バックアップ</span>
                 </button>
-                <label className="px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer flex items-center space-x-1">
+                <label className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer flex items-center space-x-1" title="JSONファイルから復元">
                   <IconUpload />
-                  <span className="hidden sm:inline">復元</span>
+                  <span className="hidden md:inline">復元</span>
                   <input type="file" accept=".json" onChange={handleImportData} className="hidden" />
                 </label>
+
+                <div className="h-5 w-px bg-slate-200 mx-1" />
+
+                {/* Cloud Login / User Status */}
+                {user ? (
+                  <div className="flex items-center space-x-2">
+                    <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                      {user.photoURL ? (
+                        <img src={user.photoURL} alt="" className="w-5 h-5 rounded-full" />
+                      ) : (
+                        <IconCloud />
+                      )}
+                      <span className={`font-semibold ${
+                        syncStatus === 'error' ? 'text-rose-600' :
+                        syncStatus === 'saving' || syncStatus === 'loading' ? 'text-amber-600' :
+                        'text-emerald-600'
+                      }`}>
+                        {syncStatus === 'loading' && '読込中...'}
+                        {syncStatus === 'saving' && '同期中...'}
+                        {syncStatus === 'saved' && '同期済み'}
+                        {syncStatus === 'error' && '同期エラー'}
+                      </span>
+                    </div>
+                    <button
+                      onClick={handleLogout}
+                      className="px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition"
+                      title={`${user.email} からログアウト`}
+                    >
+                      ログアウト
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={handleGoogleLogin}
+                    className="px-3 py-1.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-500 rounded-lg shadow-sm transition flex items-center space-x-1.5"
+                  >
+                    <IconCloud />
+                    <span>Googleログイン</span>
+                  </button>
+                )}
               </div>
             </div>
           </header>
@@ -548,7 +747,7 @@
     // --- CARD MANAGE VIEW ---
     function CardManageView({ deck, onBack, onUpdateCards, onOpenStudySetup }) {
       const [searchTerm, setSearchTerm] = useState('');
-      const [filterStatus, setFilterStatus] = useState('all'); // all, mastered, unmastered
+      const [filterStatus, setFilterStatus] = useState('all');
       const [cardModalOpen, setCardModalOpen] = useState(false);
       const [bulkModalOpen, setBulkModalOpen] = useState(false);
       const [editingCard, setEditingCard] = useState(null);
@@ -556,7 +755,6 @@
       const theme = getDeckTheme(deck.color);
       const cardList = Array.isArray(deck.cards) ? deck.cards : [];
 
-      // Filter Cards
       const filteredCards = useMemo(() => {
         return cardList.filter(c => {
           if (!c) return false;
@@ -570,7 +768,6 @@
         });
       }, [cardList, searchTerm, filterStatus]);
 
-      // Add or Edit Card
       const handleSaveCard = (cardData) => {
         if (cardData.id) {
           const updated = cardList.map(c => c.id === cardData.id ? cardData : c);
@@ -588,19 +785,16 @@
         setEditingCard(null);
       };
 
-      // Delete Single Card
       const handleDeleteCard = (cardId) => {
         if (confirm('この単語カードを削除しますか？')) {
           onUpdateCards(cardList.filter(c => c.id !== cardId));
         }
       };
 
-      // Toggle Mastered Status
       const handleToggleMastered = (cardId) => {
         onUpdateCards(cardList.map(c => c.id === cardId ? { ...c, mastered: !c.mastered } : c));
       };
 
-      // Bulk Add Cards
       const handleBulkAdd = (newCards) => {
         onUpdateCards([...cardList, ...newCards]);
         setBulkModalOpen(false);
@@ -715,7 +909,6 @@
                 {filteredCards.map((card) => (
                   <div key={card.id} className="p-4 hover:bg-slate-50/80 transition flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div className="flex items-start space-x-3 flex-1">
-                      {/* Mastered Toggle Badge */}
                       <button 
                         onClick={() => handleToggleMastered(card.id)}
                         className={`mt-1 w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition ${
@@ -768,7 +961,6 @@
                       </div>
                     </div>
 
-                    {/* Card Actions */}
                     <div className="flex items-center justify-end space-x-2 shrink-0 border-t md:border-t-0 pt-2 md:pt-0 border-slate-100">
                       <button
                         onClick={() => { setEditingCard(card); setCardModalOpen(true); }}
@@ -791,7 +983,6 @@
             </div>
           )}
 
-          {/* Card Add/Edit Modal */}
           {cardModalOpen && (
             <CardModal 
               editingCard={editingCard}
@@ -800,7 +991,6 @@
             />
           )}
 
-          {/* Bulk Import Modal */}
           {bulkModalOpen && (
             <BulkImportModal 
               onClose={() => setBulkModalOpen(false)}
@@ -815,7 +1005,6 @@
     function StudyView({ deck, studyFilter = 'unmastered', studyMode = 'word-to-meaning', onBack, onUpdateCards }) {
       const cardList = Array.isArray(deck.cards) ? deck.cards : [];
 
-      // 選択した出題範囲で出題カードを抽出
       const [cards, setCards] = useState(() => {
         if (studyFilter === 'unmastered') return cardList.filter(c => c && !c.mastered);
         if (studyFilter === 'mastered') return cardList.filter(c => c && c.mastered);
@@ -837,7 +1026,6 @@
         setIsFlipped(false);
       }, [currentIndex]);
 
-      // Keyboard Shortcuts
       useEffect(() => {
         const handleKeyDown = (e) => {
           if (sessionCompleted || !currentCard) return;
@@ -856,7 +1044,6 @@
         return () => window.removeEventListener('keydown', handleKeyDown);
       }, [currentIndex, isFlipped, sessionCompleted, currentCard]);
 
-      // TTS Auto speak based on mode and flip state
       useEffect(() => {
         if (currentCard && autoSpeech && !sessionCompleted) {
           if (studyMode === 'word-to-meaning' && !isFlipped) {
@@ -867,7 +1054,6 @@
         }
       }, [currentIndex, isFlipped, autoSpeech, sessionCompleted, studyMode]);
 
-      // Auto Flip Timer Logic
       useEffect(() => {
         if (autoFlipTimer > 0 && !isFlipped && !sessionCompleted && currentCard) {
           const timer = setTimeout(() => {
@@ -877,7 +1063,6 @@
         }
       }, [currentIndex, isFlipped, autoFlipTimer, sessionCompleted, currentCard]);
 
-      // Handle Mastered / Review
       const handleAnswer = (isMastered) => {
         if (!currentCard || sessionCompleted) return;
 
@@ -900,7 +1085,6 @@
         }
       };
 
-      // Shuffle Cards
       const handleShuffle = () => {
         const shuffled = [...cards].sort(() => Math.random() - 0.5);
         setCards(shuffled);
@@ -908,7 +1092,6 @@
         setIsFlipped(false);
       };
 
-      // Restart Session
       const handleRestart = () => {
         let nextCards = [];
         if (studyFilter === 'unmastered') nextCards = cardList.filter(c => c && !c.mastered);
@@ -941,7 +1124,6 @@
 
       return (
         <div className="max-w-2xl mx-auto space-y-6">
-          {/* Top Nav & Controls */}
           <div className="flex items-center justify-between bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
             <button 
               onClick={onBack}
@@ -951,7 +1133,6 @@
               <span>終了</span>
             </button>
 
-            {/* Mode Badges & Progress Counter */}
             {!sessionCompleted && (
               <div className="text-center">
                 <div className="flex items-center justify-center space-x-1 mb-1">
@@ -968,7 +1149,6 @@
               </div>
             )}
 
-            {/* Controls Bar */}
             <div className="flex items-center space-x-2">
               <button 
                 onClick={handleShuffle}
@@ -998,7 +1178,6 @@
             </div>
           </div>
 
-          {/* Progress Bar */}
           {!sessionCompleted && (
             <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
               <div 
@@ -1008,10 +1187,8 @@
             </div>
           )}
 
-          {/* MAIN 3D FLASHCARD AREA */}
           {!sessionCompleted ? (
             <div className="space-y-6">
-              {/* Card Flip Container */}
               <div 
                 className="w-full h-80 sm:h-96 perspective-1000 cursor-pointer select-none"
                 onClick={() => setIsFlipped(prev => !prev)}
@@ -1143,7 +1320,6 @@
                 </div>
               </div>
 
-              {/* ANSWER ACTION BUTTONS */}
               <div className="grid grid-cols-2 gap-4 pt-2">
                 <button
                   onClick={() => handleAnswer(false)}
@@ -1163,7 +1339,6 @@
               </div>
             </div>
           ) : (
-            /* SESSION COMPLETED SUMMARY */
             <div className="bg-white rounded-3xl p-8 border border-slate-200 shadow-xl text-center space-y-6">
               <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-2xl">
                 <IconSparkles />
@@ -1174,7 +1349,6 @@
                 <p className="text-slate-500 text-sm mt-1">「{currentFilterInfo.name}」のチェックが完了しました。</p>
               </div>
 
-              {/* Stats Box */}
               <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-100 max-w-sm mx-auto">
                 <div className="text-center">
                   <span className="text-xs font-semibold text-emerald-600 block">覚えた</span>
@@ -1186,7 +1360,6 @@
                 </div>
               </div>
 
-              {/* Action Buttons */}
               <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
                 <button
                   onClick={handleRestart}
@@ -1228,11 +1401,9 @@
               <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600"><IconX /></button>
             </div>
 
-            {/* 出題範囲の選択（習得・復習・テスト） */}
             <div className="space-y-2">
               <label className="block text-xs font-bold text-slate-700">1. 出題モードを選択</label>
               <div className="grid grid-cols-1 gap-2">
-                {/* 習得モード */}
                 <button
                   type="button"
                   onClick={() => setFilter('unmastered')}
@@ -1253,7 +1424,6 @@
                   </span>
                 </button>
 
-                {/* 復習モード */}
                 <button
                   type="button"
                   onClick={() => setFilter('mastered')}
@@ -1274,7 +1444,6 @@
                   </span>
                 </button>
 
-                {/* テストモード */}
                 <button
                   type="button"
                   onClick={() => setFilter('all')}
@@ -1297,7 +1466,6 @@
               </div>
             </div>
 
-            {/* 出題形式の選択（単語→意味・意味→単語） */}
             <div className="space-y-2">
               <label className="block text-xs font-bold text-slate-700">2. 出題形式を選択</label>
               <div className="grid grid-cols-2 gap-2">
@@ -1326,7 +1494,6 @@
               </div>
             </div>
 
-            {/* スタートボタン */}
             <div className="pt-2 border-t border-slate-100 flex justify-end space-x-2">
               <button
                 type="button"
@@ -1401,7 +1568,6 @@
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-2">テーマカラー</label>
-                {/* プリセット選択ボタン */}
                 <div className="flex items-center space-x-2 mb-2">
                   {Object.keys(COLOR_MAP).map((cKey) => (
                     <button
@@ -1415,7 +1581,6 @@
                     />
                   ))}
                 </div>
-                {/* カラーピッカー ＋ 自由コード入力 */}
                 <div className="flex items-center space-x-2">
                   <input 
                     type="color" 
@@ -1568,9 +1733,8 @@
     // --- MODAL: BULK COPY-PASTE IMPORT ---
     function BulkImportModal({ onClose, onImport }) {
       const [rawText, setRawText] = useState('');
-      const [delimiter, setDelimiter] = useState(':'); // ':' or '\t' or ','
+      const [delimiter, setDelimiter] = useState(':');
 
-      // Parse text in real-time
       const parsedCards = useMemo(() => {
         if (!rawText.trim()) return [];
         const lines = rawText.split('\n');
@@ -1657,7 +1821,6 @@
                 className="w-full h-36 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
 
-              {/* Preview Table */}
               <div>
                 <h4 className="text-xs font-bold text-slate-700 mb-1">
                   プレビュー検出結果: <span className="text-brand-600 font-extrabold">{parsedCards.length} 件</span>
@@ -1700,7 +1863,6 @@
 
     // Render React App
     ReactDOM.createRoot(document.getElementById('root')).render(<App />);
-
-</script>
+  </script>
 </body>
 </html>
