@@ -68,7 +68,7 @@
   <div id="root"></div>
 
   <!-- ================================================================= -->
-  <!-- ★ Firebase 初期化スクリプト -->
+  <!-- ★ Firebase 初期化スクリプト（デッキ単位の分割保存対応） -->
   <!-- ================================================================= -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
@@ -80,9 +80,17 @@
       signOut,
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
-    import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+    import {
+      getFirestore,
+      collection,
+      doc,
+      setDoc,
+      getDoc,
+      getDocs,
+      deleteDoc,
+      writeBatch
+    } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 
-    // ▼ ここだけご自身の firebaseConfig に書き換えてください ▼
     const firebaseConfig = {
       apiKey: "AIzaSyB1sg3_MbJRrFb6YSUqPIGCz3WHfV5pID0",
       authDomain: "vocabmaster-45174.firebaseapp.com",
@@ -91,13 +99,11 @@
       messagingSenderId: "143154233099",
       appId: "1:143154233099:web:0bacea8874eff2a5f62c0e"
     };
-    // ▲ 書き換えはここまで ▲
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
     const db = getFirestore(app);
 
-    // React側（text/babel）から安全に呼び出せるようにブリッジを公開
     window.FirebaseBridge = {
       auth,
       db,
@@ -106,18 +112,92 @@
       resetPassword: (email) => sendPasswordResetEmail(auth, email),
       logout: () => signOut(auth),
       onAuthChange: (callback) => onAuthStateChanged(auth, callback),
-      saveDecksToCloud: async (uid, decks) => {
-        const docRef = doc(db, "users", uid, "appData", "main");
-        const cleanData = JSON.parse(JSON.stringify(decks));
+
+      // 1つのデッキだけをピンポイントで保存・更新
+      saveSingleDeckToCloud: async (uid, deck) => {
+        const docRef = doc(db, "users", uid, "decks", String(deck.id));
+        const cleanDeck = JSON.parse(JSON.stringify(deck));
         await setDoc(docRef, {
-          payload: cleanData,
+          ...cleanDeck,
           updatedAt: Date.now()
         });
       },
+
+      // 1つのデッキをクラウドから削除
+      deleteSingleDeckFromCloud: async (uid, deckId) => {
+        const docRef = doc(db, "users", uid, "decks", String(deckId));
+        await deleteDoc(docRef);
+      },
+
+      // 全デッキを一括同期（インポート・リセット・初回移行用）
+      syncAllDecksToCloud: async (uid, decks) => {
+        const decksColRef = collection(db, "users", uid, "decks");
+        const existingSnap = await getDocs(decksColRef);
+        const newIds = new Set(decks.map(d => String(d.id)));
+
+        const batch = writeBatch(db);
+        // クラウド側にあってローカルに無いデッキは削除
+        existingSnap.forEach((docSnap) => {
+          if (!newIds.has(docSnap.id)) {
+            batch.delete(docSnap.ref);
+          }
+        });
+
+        // 全デッキを個別のドキュメントとして書き込み
+        decks.forEach((deck) => {
+          const docRef = doc(db, "users", uid, "decks", String(deck.id));
+          const cleanDeck = JSON.parse(JSON.stringify(deck));
+          batch.set(docRef, {
+            ...cleanDeck,
+            updatedAt: Date.now()
+          });
+        });
+
+        await batch.commit();
+      },
+
+      // クラウドから分割された全デッキを読み込み（旧形式からの自動移行付き）
       loadDecksFromCloud: async (uid) => {
-        const docRef = doc(db, "users", uid, "appData", "main");
-        const docSnap = await getDoc(docRef);
-        return docSnap.exists() ? docSnap.data().payload : null;
+        const decksColRef = collection(db, "users", uid, "decks");
+        const querySnap = await getDocs(decksColRef);
+
+        if (!querySnap.empty) {
+          const loaded = [];
+          querySnap.forEach((docSnap) => {
+            const data = docSnap.data();
+            loaded.push({
+              ...data,
+              id: String(data.id || docSnap.id),
+              cards: Array.isArray(data.cards) ? data.cards : []
+            });
+          });
+          // 作成日時の新しい順に並べる
+          loaded.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          return loaded;
+        }
+
+        // 分割コレクションが空の場合、旧データ（appData/main）があれば自動移行する
+        const legacyDocRef = doc(db, "users", uid, "appData", "main");
+        const legacySnap = await getDoc(legacyDocRef);
+        if (legacySnap.exists() && Array.isArray(legacySnap.data().payload)) {
+          const legacyDecks = legacySnap.data().payload;
+          if (legacyDecks.length > 0) {
+            const batch = writeBatch(db);
+            legacyDecks.forEach((deck) => {
+              const docRef = doc(db, "users", uid, "decks", String(deck.id));
+              const cleanDeck = JSON.parse(JSON.stringify(deck));
+              batch.set(docRef, {
+                ...cleanDeck,
+                updatedAt: Date.now()
+              });
+            });
+            await batch.commit();
+            await deleteDoc(legacyDocRef); // 移行完了後に旧データを削除
+          }
+          return legacyDecks;
+        }
+
+        return null;
       }
     };
 
@@ -176,7 +256,7 @@
 
     // Firebase Auth エラーコードの日本語変換
     const getAuthErrorMessage = (error) => {
-      const code = error.code || '';
+      const code = error?.code || '';
       switch (code) {
         case 'auth/invalid-email':
           return 'メールアドレスの形式が正しくありません。';
@@ -195,7 +275,7 @@
         case 'auth/operation-not-allowed':
           return 'Firebaseコンソールで「メール/パスワード」ログインが有効になっていません。';
         default:
-          return error.message || '認証エラーが発生しました。';
+          return error?.message || '認証エラーが発生しました。';
       }
     };
 
@@ -256,17 +336,45 @@
       const [editingDeck, setEditingDeck] = useState(null);
       const [studySetupModalDeck, setStudySetupModalDeck] = useState(null);
 
-      // 明示的なタイミングでのみローカル保存＆クラウド同期を行う関数
-      const commitAndSyncDecks = async (nextDecks) => {
+      // 状態をローカル保存する共通処理
+      const updateLocalDecks = (nextDecks) => {
         setDecks(nextDecks);
         latestDecksRef.current = nextDecks;
         localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(nextDecks));
+      };
 
+      // 変更された1デッキだけをピンポイントでクラウド保存
+      const syncSingleDeck = async (nextDecks, targetDeck) => {
+        updateLocalDecks(nextDecks);
+        if (user && isCloudReadyRef.current && window.FirebaseBridge && targetDeck) {
+          try {
+            await window.FirebaseBridge.saveSingleDeckToCloud(user.uid, targetDeck);
+          } catch (err) {
+            console.error('デッキ保存エラー:', err);
+          }
+        }
+      };
+
+      // 削除された1デッキだけをピンポイントでクラウドから削除
+      const removeSingleDeck = async (nextDecks, deletedDeckId) => {
+        updateLocalDecks(nextDecks);
         if (user && isCloudReadyRef.current && window.FirebaseBridge) {
           try {
-            await window.FirebaseBridge.saveDecksToCloud(user.uid, nextDecks);
+            await window.FirebaseBridge.deleteSingleDeckFromCloud(user.uid, deletedDeckId);
           } catch (err) {
-            console.error('クラウド保存エラー:', err);
+            console.error('デッキ削除エラー:', err);
+          }
+        }
+      };
+
+      // 全デッキを一括でクラウド同期（インポート・リセット用）
+      const syncAllDecks = async (nextDecks) => {
+        updateLocalDecks(nextDecks);
+        if (user && isCloudReadyRef.current && window.FirebaseBridge) {
+          try {
+            await window.FirebaseBridge.syncAllDecksToCloud(user.uid, nextDecks);
+          } catch (err) {
+            console.error('一括同期エラー:', err);
           }
         }
       };
@@ -288,11 +396,9 @@
               try {
                 const cloudDecks = await fb.loadDecksFromCloud(currentUser.uid);
                 if (Array.isArray(cloudDecks)) {
-                  setDecks(cloudDecks);
-                  latestDecksRef.current = cloudDecks;
-                  localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(cloudDecks));
+                  updateLocalDecks(cloudDecks);
                 } else if (latestDecksRef.current.length > 0) {
-                  await fb.saveDecksToCloud(currentUser.uid, latestDecksRef.current);
+                  await fb.syncAllDecksToCloud(currentUser.uid, latestDecksRef.current);
                 }
                 isCloudReadyRef.current = true;
               } catch (err) {
@@ -325,29 +431,37 @@
         return decks.find(d => d.id === activeDeckId) || null;
       }, [decks, activeDeckId]);
 
-      // Deck Handlers（デッキ編集完了時）
+      // Deck Handlers（デッキ作成・編集完了時：1デッキだけ保存）
       const handleSaveDeck = (deckData) => {
         let nextDecks;
+        let savedDeck;
         if (deckData.id) {
-          nextDecks = latestDecksRef.current.map(d => d.id === deckData.id ? { ...d, ...deckData } : d);
+          nextDecks = latestDecksRef.current.map(d => {
+            if (d.id === deckData.id) {
+              savedDeck = { ...d, ...deckData };
+              return savedDeck;
+            }
+            return d;
+          });
         } else {
-          const newDeck = {
+          savedDeck = {
             ...deckData,
             id: 'deck_' + Date.now(),
             createdAt: Date.now(),
             cards: []
           };
-          nextDecks = [newDeck, ...latestDecksRef.current];
+          nextDecks = [savedDeck, ...latestDecksRef.current];
         }
-        commitAndSyncDecks(nextDecks);
+        syncSingleDeck(nextDecks, savedDeck);
         setDeckModalOpen(false);
         setEditingDeck(null);
       };
 
+      // デッキ削除時：1デッキだけ削除
       const handleDeleteDeck = (deckId) => {
         if (confirm('このカードセットを削除してもよろしいですか？（含まれる単語も全て削除されます）')) {
           const nextDecks = latestDecksRef.current.filter(d => d.id !== deckId);
-          commitAndSyncDecks(nextDecks);
+          removeSingleDeck(nextDecks, deckId);
           if (activeDeckId === deckId) {
             setActiveDeckId(null);
             setCurrentView('deck-list');
@@ -355,37 +469,51 @@
         }
       };
 
-      // 単語管理画面で「完了」ボタンを押した時のみ反映・同期
+      // 単語管理画面で「完了」ボタンを押した時（その1デッキだけ保存）
       const handleCompleteCardEdit = (updatedCards) => {
         if (!activeDeckId) return;
-        const nextDecks = latestDecksRef.current.map(d =>
-          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
-        );
-        commitAndSyncDecks(nextDecks);
+        let targetDeck = null;
+        const nextDecks = latestDecksRef.current.map(d => {
+          if (d.id === activeDeckId) {
+            targetDeck = { ...d, cards: updatedCards };
+            return targetDeck;
+          }
+          return d;
+        });
+        syncSingleDeck(nextDecks, targetDeck);
         setCurrentView('deck-list');
         setActiveDeckId(null);
       };
 
-      // 単語管理画面から学習モードを開く際に未保存分を確定・同期
+      // 単語管理画面から学習モードを開く際に未保存分を確定・同期（その1デッキだけ保存）
       const handleSaveAndOpenStudySetup = (updatedCards) => {
         if (!activeDeckId) return;
-        const nextDecks = latestDecksRef.current.map(d =>
-          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
-        );
-        commitAndSyncDecks(nextDecks);
-        const updatedDeck = nextDecks.find(d => d.id === activeDeckId);
-        if (updatedDeck) {
-          setStudySetupModalDeck(updatedDeck);
+        let targetDeck = null;
+        const nextDecks = latestDecksRef.current.map(d => {
+          if (d.id === activeDeckId) {
+            targetDeck = { ...d, cards: updatedCards };
+            return targetDeck;
+          }
+          return d;
+        });
+        syncSingleDeck(nextDecks, targetDeck);
+        if (targetDeck) {
+          setStudySetupModalDeck(targetDeck);
         }
       };
 
-      // カード学習終了時のみ反映・同期
+      // カード学習終了時（その1デッキだけ保存）
       const handleFinishStudy = (updatedCards) => {
         if (!activeDeckId) return;
-        const nextDecks = latestDecksRef.current.map(d =>
-          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
-        );
-        commitAndSyncDecks(nextDecks);
+        let targetDeck = null;
+        const nextDecks = latestDecksRef.current.map(d => {
+          if (d.id === activeDeckId) {
+            targetDeck = { ...d, cards: updatedCards };
+            return targetDeck;
+          }
+          return d;
+        });
+        syncSingleDeck(nextDecks, targetDeck);
       };
 
       const handleStartStudyWithConfig = (filter, mode) => {
@@ -409,7 +537,7 @@
         downloadAnchor.remove();
       };
 
-      // Import Data from JSON
+      // Import Data from JSON（複数デッキ一括同期）
       const handleImportData = (event) => {
         const file = event.target.files[0];
         if (!file) return;
@@ -474,7 +602,7 @@
             });
 
             const nextDecks = [...updatedDecks, ...Array.from(importedDeckMap.values())];
-            commitAndSyncDecks(nextDecks);
+            syncAllDecks(nextDecks);
 
             alert('データを正常に読み込み・統合しました！');
           } catch (err) {
@@ -489,7 +617,7 @@
       // Reset Sample Data
       const handleResetData = () => {
         if (confirm('全てのデッキをデフォルトの初期状態にリセットしますか？現在の追加データは上書きされます。')) {
-          commitAndSyncDecks(DEFAULT_DECKS);
+          syncAllDecks(DEFAULT_DECKS);
         }
       };
 
@@ -623,7 +751,7 @@
 
     // --- MODAL: EMAIL AUTH (LOGIN / REGISTER / RESET PASSWORD) ---
     function AuthModal({ onClose }) {
-      const [mode, setMode] = useState('login'); // 'login' | 'register'
+      const [mode, setMode] = useState('login');
       const [email, setEmail] = useState('');
       const [password, setPassword] = useState('');
       const [loading, setLoading] = useState(false);
@@ -685,7 +813,6 @@
               <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600"><IconX /></button>
             </div>
 
-            {/* タブ切り替え */}
             <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl">
               <button
                 type="button"
@@ -781,7 +908,6 @@
     function DeckListView({ decks, onOpenStudySetup, onSelectManageDeck, onNewDeck, onEditDeck, onDeleteDeck, onResetData }) {
       return (
         <div className="space-y-6">
-          {/* Top Banner */}
           <div className="bg-gradient-to-r from-slate-800 to-indigo-900 rounded-2xl p-6 text-white shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/30 text-indigo-200 mb-2 border border-indigo-400/30">
@@ -801,7 +927,6 @@
             </button>
           </div>
 
-          {/* Decks Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {decks.map(deck => {
               const cardList = Array.isArray(deck.cards) ? deck.cards : [];
@@ -1256,7 +1381,6 @@
         if (currentIndex < cards.length - 1) {
           setCurrentIndex(prev => prev + 1);
         } else {
-          // カード終了時にまとめて反映・同期
           setSessionCompleted(true);
           hasChangesRef.current = false;
           onFinishStudy(nextAllCards);
