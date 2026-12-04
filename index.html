@@ -68,7 +68,7 @@
   <div id="root"></div>
 
   <!-- ================================================================= -->
-  <!-- ★ Firebase 初期化スクリプト -->
+  <!-- ★ Firebase 初期化スクリプト（デッキ分割 ＋ キー名短縮圧縮対応） -->
   <!-- ================================================================= -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
@@ -80,7 +80,16 @@
       signOut,
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
-    import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+    import {
+      getFirestore,
+      doc,
+      collection,
+      setDoc,
+      getDoc,
+      getDocs,
+      deleteDoc,
+      writeBatch
+    } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 
     // ▼ ここだけご自身の firebaseConfig に書き換えてください ▼
     const firebaseConfig = {
@@ -97,6 +106,99 @@
     const auth = getAuth(app);
     const db = getFirestore(app);
 
+    // -----------------------------------------------------------------
+    // Firestore 容量節約用：キー名短縮（圧縮）＆復元（展開）ヘルパー
+    // -----------------------------------------------------------------
+    const packCard = (card) => {
+      const packed = {
+        i: String(card.id || ''),
+        w: String(card.word || ''),
+        m: String(card.meaning || '')
+      };
+      if (card.partOfSpeech) packed.p = card.partOfSpeech;
+      if (card.example) packed.e = card.example;
+      if (card.exampleMeaning) packed.em = card.exampleMeaning;
+      if (card.mastered) packed.ms = 1;
+      if (card.mastered && typeof card.reviewInterval === 'number' && card.reviewInterval > 0) {
+        packed.ri = card.reviewInterval;
+      }
+      if (card.lastReviewedDate) packed.lr = card.lastReviewedDate;
+      if (card.mastered && card.nextReviewDate) packed.nr = card.nextReviewDate;
+      if (card.createdAt) packed.ca = card.createdAt;
+      return packed;
+    };
+
+    const unpackCard = (p) => {
+      const mastered = Boolean(p.ms ?? p.mastered);
+      const rawInterval = p.ri ?? p.reviewInterval;
+      return {
+        id: String(p.i ?? p.id ?? ''),
+        word: String(p.w ?? p.word ?? ''),
+        meaning: String(p.m ?? p.meaning ?? ''),
+        partOfSpeech: String(p.p ?? p.partOfSpeech ?? ''),
+        example: String(p.e ?? p.example ?? ''),
+        exampleMeaning: String(p.em ?? p.exampleMeaning ?? ''),
+        mastered,
+        reviewInterval: mastered ? (typeof rawInterval === 'number' && rawInterval >= 1 ? rawInterval : 1) : 0,
+        lastReviewedDate: (p.lr ?? p.lastReviewedDate) || null,
+        nextReviewDate: mastered ? ((p.nr ?? p.nextReviewDate) || null) : null,
+        ...(p.ca || p.createdAt ? { createdAt: p.ca ?? p.createdAt } : {})
+      };
+    };
+
+    const packDeck = (deck) => {
+      const packed = {
+        t: String(deck.title || '無題のデッキ'),
+        c: Array.isArray(deck.cards) ? deck.cards.map(packCard) : [],
+        u: Date.now()
+      };
+      if (deck.description) packed.d = deck.description;
+      if (deck.color && deck.color !== 'indigo') packed.cl = deck.color;
+      if (deck.createdAt) packed.ca = deck.createdAt;
+      return packed;
+    };
+
+    const unpackDeck = (deckId, data) => {
+      const rawCards = Array.isArray(data.c) ? data.c : (Array.isArray(data.cards) ? data.cards : []);
+      return {
+        id: String(deckId),
+        title: String(data.t ?? data.title ?? data.name ?? '無題のデッキ'),
+        description: String(data.d ?? data.description ?? ''),
+        color: data.cl ?? data.color ?? 'indigo',
+        createdAt: data.ca ?? data.createdAt ?? Date.now(),
+        updatedAt: data.u ?? data.updatedAt ?? 0,
+        cards: rawCards.map(unpackCard)
+      };
+    };
+
+    const saveAllDecksInternal = async (uid, decks) => {
+      if (!Array.isArray(decks) || decks.length === 0) return;
+      const CHUNK_SIZE = 450;
+      for (let i = 0; i < decks.length; i += CHUNK_SIZE) {
+        const batch = writeBatch(db);
+        const chunk = decks.slice(i, i + CHUNK_SIZE);
+        for (const deck of chunk) {
+          const deckRef = doc(db, "users", uid, "decks", String(deck.id));
+          batch.set(deckRef, packDeck(deck));
+        }
+        await batch.commit();
+      }
+    };
+
+    const deleteAllDecksInternal = async (uid, deckIds) => {
+      if (!Array.isArray(deckIds) || deckIds.length === 0) return;
+      const CHUNK_SIZE = 450;
+      for (let i = 0; i < deckIds.length; i += CHUNK_SIZE) {
+        const batch = writeBatch(db);
+        const chunk = deckIds.slice(i, i + CHUNK_SIZE);
+        for (const deckId of chunk) {
+          const deckRef = doc(db, "users", uid, "decks", String(deckId));
+          batch.delete(deckRef);
+        }
+        await batch.commit();
+      }
+    };
+
     // React側（text/babel）から安全に呼び出せるようにブリッジを公開
     window.FirebaseBridge = {
       auth,
@@ -106,18 +208,56 @@
       resetPassword: (email) => sendPasswordResetEmail(auth, email),
       logout: () => signOut(auth),
       onAuthChange: (callback) => onAuthStateChanged(auth, callback),
-      saveDecksToCloud: async (uid, decks) => {
-        const docRef = doc(db, "users", uid, "appData", "main");
-        const cleanData = JSON.parse(JSON.stringify(decks));
-        await setDoc(docRef, {
-          payload: cleanData,
-          updatedAt: Date.now()
-        });
+
+      // 変更があった1デッキのみ保存（users/{uid}/decks/{deckId}）
+      saveDeckToCloud: async (uid, deck) => {
+        if (!deck || !deck.id) return;
+        const deckRef = doc(db, "users", uid, "decks", String(deck.id));
+        await setDoc(deckRef, packDeck(deck));
       },
+
+      // 指定した1デッキのみ削除
+      deleteDeckFromCloud: async (uid, deckId) => {
+        if (!deckId) return;
+        const deckRef = doc(db, "users", uid, "decks", String(deckId));
+        await deleteDoc(deckRef);
+      },
+
+      // 複数デッキを一括保存（初回同期・インポート時用）
+      saveAllDecksToCloud: saveAllDecksInternal,
+
+      // 複数デッキを一括削除（リセット時用）
+      deleteAllDecksFromCloud: deleteAllDecksInternal,
+
+      // 全デッキ読み込み（旧形式 users/{uid}/appData/main からの自動移行付き）
       loadDecksFromCloud: async (uid) => {
-        const docRef = doc(db, "users", uid, "appData", "main");
-        const docSnap = await getDoc(docRef);
-        return docSnap.exists() ? docSnap.data().payload : null;
+        const decksCol = collection(db, "users", uid, "decks");
+        const snapshot = await getDocs(decksCol);
+
+        if (!snapshot.empty) {
+          const loaded = [];
+          snapshot.forEach((docSnap) => {
+            loaded.push(unpackDeck(docSnap.id, docSnap.data()));
+          });
+          loaded.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          return loaded;
+        }
+
+        // 新形式が空の場合、旧ドキュメント（appData/main）から自動移行
+        const legacyRef = doc(db, "users", uid, "appData", "main");
+        const legacySnap = await getDoc(legacyRef);
+        if (legacySnap.exists()) {
+          const legacyPayload = legacySnap.data().payload;
+          if (Array.isArray(legacyPayload) && legacyPayload.length > 0) {
+            const migrated = legacyPayload.map((d, idx) =>
+              unpackDeck(String(d.id || 'deck_' + Date.now() + '_' + idx), d)
+            );
+            await saveAllDecksInternal(uid, migrated);
+            return migrated;
+          }
+        }
+
+        return null;
       }
     };
 
@@ -348,19 +488,22 @@
       const [editingDeck, setEditingDeck] = useState(null);
       const [studySetupModalDeck, setStudySetupModalDeck] = useState(null);
 
-      // 明示的なタイミングでのみローカル保存＆クラウド同期を行う関数
-      const commitAndSyncDecks = async (nextDecks) => {
+      // ローカル状態と localStorage を更新する共通ヘルパー
+      const applyLocalDecks = (nextDecks) => {
         const normalizedDecks = normalizeDecksReviewState(nextDecks);
         setDecks(normalizedDecks);
         latestDecksRef.current = normalizedDecks;
         localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(normalizedDecks));
+        return normalizedDecks;
+      };
 
-        if (user && isCloudReadyRef.current && window.FirebaseBridge) {
-          try {
-            await window.FirebaseBridge.saveDecksToCloud(user.uid, normalizedDecks);
-          } catch (err) {
-            console.error('クラウド保存エラー:', err);
-          }
+      // 変更があった1デッキのみクラウド（users/{uid}/decks/{deckId}）へ同期
+      const syncSingleDeckToCloud = async (targetDeck) => {
+        if (!targetDeck || !user || !isCloudReadyRef.current || !window.FirebaseBridge) return;
+        try {
+          await window.FirebaseBridge.saveDeckToCloud(user.uid, targetDeck);
+        } catch (err) {
+          console.error('クラウド保存エラー:', err);
         }
       };
 
@@ -381,12 +524,9 @@
               try {
                 const cloudDecks = await fb.loadDecksFromCloud(currentUser.uid);
                 if (Array.isArray(cloudDecks)) {
-                  const normalizedCloud = normalizeDecksReviewState(cloudDecks);
-                  setDecks(normalizedCloud);
-                  latestDecksRef.current = normalizedCloud;
-                  localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(normalizedCloud));
+                  applyLocalDecks(cloudDecks);
                 } else if (latestDecksRef.current.length > 0) {
-                  await fb.saveDecksToCloud(currentUser.uid, latestDecksRef.current);
+                  await fb.saveAllDecksToCloud(currentUser.uid, latestDecksRef.current);
                 }
                 isCloudReadyRef.current = true;
               } catch (err) {
@@ -419,68 +559,87 @@
         return decks.find(d => d.id === activeDeckId) || null;
       }, [decks, activeDeckId]);
 
-      // Deck Handlers（デッキ編集完了時）
+      // Deck Handlers（デッキ編集完了時：変更した1デッキだけ保存）
       const handleSaveDeck = (deckData) => {
         let nextDecks;
+        let savedDeckId;
         if (deckData.id) {
+          savedDeckId = deckData.id;
           nextDecks = latestDecksRef.current.map(d => d.id === deckData.id ? { ...d, ...deckData } : d);
         } else {
+          savedDeckId = 'deck_' + Date.now();
           const newDeck = {
             ...deckData,
-            id: 'deck_' + Date.now(),
+            id: savedDeckId,
             createdAt: Date.now(),
             cards: []
           };
           nextDecks = [newDeck, ...latestDecksRef.current];
         }
-        commitAndSyncDecks(nextDecks);
+        const normalized = applyLocalDecks(nextDecks);
+        const targetDeck = normalized.find(d => d.id === savedDeckId);
+        syncSingleDeckToCloud(targetDeck);
+
         setDeckModalOpen(false);
         setEditingDeck(null);
       };
 
-      const handleDeleteDeck = (deckId) => {
+      const handleDeleteDeck = async (deckId) => {
         if (confirm('このカードセットを削除してもよろしいですか？（含まれる単語も全て削除されます）')) {
           const nextDecks = latestDecksRef.current.filter(d => d.id !== deckId);
-          commitAndSyncDecks(nextDecks);
+          applyLocalDecks(nextDecks);
           if (activeDeckId === deckId) {
             setActiveDeckId(null);
             setCurrentView('deck-list');
           }
+          if (user && isCloudReadyRef.current && window.FirebaseBridge) {
+            try {
+              await window.FirebaseBridge.deleteDeckFromCloud(user.uid, deckId);
+            } catch (err) {
+              console.error('クラウド削除エラー:', err);
+            }
+          }
         }
       };
 
-      // 単語管理画面で「完了」ボタンを押した時のみ反映・同期
+      // 単語管理画面で「完了」ボタンを押した時のみ反映・同期（該当デッキのみ保存）
       const handleCompleteCardEdit = (updatedCards) => {
         if (!activeDeckId) return;
         const nextDecks = latestDecksRef.current.map(d =>
           d.id === activeDeckId ? { ...d, cards: updatedCards } : d
         );
-        commitAndSyncDecks(nextDecks);
+        const normalized = applyLocalDecks(nextDecks);
+        const targetDeck = normalized.find(d => d.id === activeDeckId);
+        syncSingleDeckToCloud(targetDeck);
+
         setCurrentView('deck-list');
         setActiveDeckId(null);
       };
 
-      // 単語管理画面から学習モードを開く際に未保存分を確定・同期
+      // 単語管理画面から学習モードを開く際に未保存分を確定・同期（該当デッキのみ保存）
       const handleSaveAndOpenStudySetup = (updatedCards) => {
         if (!activeDeckId) return;
         const nextDecks = latestDecksRef.current.map(d =>
           d.id === activeDeckId ? { ...d, cards: updatedCards } : d
         );
-        commitAndSyncDecks(nextDecks);
-        const normalized = normalizeDecksReviewState(nextDecks);
+        const normalized = applyLocalDecks(nextDecks);
         const updatedDeck = normalized.find(d => d.id === activeDeckId);
+        syncSingleDeckToCloud(updatedDeck);
+
         if (updatedDeck) {
           setStudySetupModalDeck(updatedDeck);
         }
       };
 
-      // カード学習終了時のみ反映・同期
+      // カード学習終了時のみ反映・同期（該当デッキのみ保存）
       const handleFinishStudy = (updatedCards) => {
         if (!activeDeckId) return;
         const nextDecks = latestDecksRef.current.map(d =>
           d.id === activeDeckId ? { ...d, cards: updatedCards } : d
         );
-        commitAndSyncDecks(nextDecks);
+        const normalized = applyLocalDecks(nextDecks);
+        const targetDeck = normalized.find(d => d.id === activeDeckId);
+        syncSingleDeckToCloud(targetDeck);
       };
 
       const handleStartStudyWithConfig = (filter, mode) => {
@@ -504,12 +663,12 @@
         downloadAnchor.remove();
       };
 
-      // Import Data from JSON
+      // Import Data from JSON（通常キー・短縮キーの両方に対応）
       const handleImportData = (event) => {
         const file = event.target.files[0];
         if (!file) return;
         const reader = new FileReader();
-        reader.onload = (e) => {
+        reader.onload = async (e) => {
           try {
             let imported = JSON.parse(e.target.result);
             if (!Array.isArray(imported)) {
@@ -522,24 +681,26 @@
             }
 
             const sanitizedImport = imported.map((d, index) => {
-              const cardsRaw = Array.isArray(d.cards) ? d.cards : (Array.isArray(d.words) ? d.words : []);
+              const cardsRaw = Array.isArray(d.cards)
+                ? d.cards
+                : (Array.isArray(d.c) ? d.c : (Array.isArray(d.words) ? d.words : []));
               return {
                 id: String(d.id || 'deck_imported_' + Date.now() + '_' + index),
-                title: String(d.title || d.name || '無題のデッキ'),
-                description: String(d.description || ''),
-                color: d.color || 'indigo',
-                createdAt: d.createdAt || Date.now(),
+                title: String(d.title || d.t || d.name || '無題のデッキ'),
+                description: String(d.description || d.d || ''),
+                color: d.color || d.cl || 'indigo',
+                createdAt: d.createdAt || d.ca || Date.now(),
                 cards: cardsRaw.map((c, cIdx) => normalizeCardReviewState({
-                  id: String(c.id || 'card_' + Date.now() + '_' + cIdx),
-                  word: String(c.word || c.english || c.term || ''),
-                  meaning: String(c.meaning || c.japanese || c.definition || ''),
-                  partOfSpeech: String(c.partOfSpeech || c.pos || ''),
-                  example: String(c.example || ''),
-                  exampleMeaning: String(c.exampleMeaning || c.example_meaning || ''),
-                  mastered: !!c.mastered,
-                  reviewInterval: typeof c.reviewInterval === 'number' ? c.reviewInterval : undefined,
-                  lastReviewedDate: c.lastReviewedDate || undefined,
-                  nextReviewDate: c.nextReviewDate || undefined
+                  id: String(c.id || c.i || 'card_' + Date.now() + '_' + cIdx),
+                  word: String(c.word || c.w || c.english || c.term || ''),
+                  meaning: String(c.meaning || c.m || c.japanese || c.definition || ''),
+                  partOfSpeech: String(c.partOfSpeech || c.p || c.pos || ''),
+                  example: String(c.example || c.e || ''),
+                  exampleMeaning: String(c.exampleMeaning || c.em || c.example_meaning || ''),
+                  mastered: Boolean(c.mastered ?? c.ms),
+                  reviewInterval: typeof (c.reviewInterval ?? c.ri) === 'number' ? (c.reviewInterval ?? c.ri) : undefined,
+                  lastReviewedDate: (c.lastReviewedDate ?? c.lr) || undefined,
+                  nextReviewDate: (c.nextReviewDate ?? c.nr) || undefined
                 }))
               };
             });
@@ -558,6 +719,8 @@
             };
 
             const importedDeckMap = new Map(sanitizedImport.map(d => [d.id, d]));
+            const affectedDeckIds = new Set(sanitizedImport.map(d => d.id));
+
             const updatedDecks = latestDecksRef.current.map(prevDeck => {
               if (importedDeckMap.has(prevDeck.id)) {
                 const importedDeck = importedDeckMap.get(prevDeck.id);
@@ -572,7 +735,12 @@
             });
 
             const nextDecks = [...updatedDecks, ...Array.from(importedDeckMap.values())];
-            commitAndSyncDecks(nextDecks);
+            const normalized = applyLocalDecks(nextDecks);
+
+            if (user && isCloudReadyRef.current && window.FirebaseBridge) {
+              const decksToSync = normalized.filter(d => affectedDeckIds.has(d.id));
+              await window.FirebaseBridge.saveAllDecksToCloud(user.uid, decksToSync);
+            }
 
             alert('データを正常に読み込み・統合しました！');
           } catch (err) {
@@ -585,9 +753,20 @@
       };
 
       // Reset Sample Data
-      const handleResetData = () => {
+      const handleResetData = async () => {
         if (confirm('全てのデッキをデフォルトの初期状態にリセットしますか？現在の追加データは上書きされます。')) {
-          commitAndSyncDecks(DEFAULT_DECKS);
+          const prevIds = latestDecksRef.current.map(d => d.id);
+          const normalized = applyLocalDecks(DEFAULT_DECKS);
+          if (user && isCloudReadyRef.current && window.FirebaseBridge) {
+            try {
+              await window.FirebaseBridge.deleteAllDecksFromCloud(user.uid, prevIds);
+              if (normalized.length > 0) {
+                await window.FirebaseBridge.saveAllDecksToCloud(user.uid, normalized);
+              }
+            } catch (err) {
+              console.error('クラウドリセットエラー:', err);
+            }
+          }
         }
       };
 
