@@ -68,7 +68,7 @@
   <div id="root"></div>
 
   <!-- ================================================================= -->
-  <!-- ★ Firebase 初期化スクリプト（デッキ単位の分割保存対応） -->
+  <!-- ★ Firebase 初期化スクリプト -->
   <!-- ================================================================= -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
@@ -80,17 +80,9 @@
       signOut,
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
-    import {
-      getFirestore,
-      collection,
-      doc,
-      setDoc,
-      getDoc,
-      getDocs,
-      deleteDoc,
-      writeBatch
-    } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+    import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 
+    // ▼ ここだけご自身の firebaseConfig に書き換えてください ▼
     const firebaseConfig = {
       apiKey: "AIzaSyB1sg3_MbJRrFb6YSUqPIGCz3WHfV5pID0",
       authDomain: "vocabmaster-45174.firebaseapp.com",
@@ -99,11 +91,13 @@
       messagingSenderId: "143154233099",
       appId: "1:143154233099:web:0bacea8874eff2a5f62c0e"
     };
+    // ▲ 書き換えはここまで ▲
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
     const db = getFirestore(app);
 
+    // React側（text/babel）から安全に呼び出せるようにブリッジを公開
     window.FirebaseBridge = {
       auth,
       db,
@@ -112,92 +106,18 @@
       resetPassword: (email) => sendPasswordResetEmail(auth, email),
       logout: () => signOut(auth),
       onAuthChange: (callback) => onAuthStateChanged(auth, callback),
-
-      // 1つのデッキだけをピンポイントで保存・更新
-      saveSingleDeckToCloud: async (uid, deck) => {
-        const docRef = doc(db, "users", uid, "decks", String(deck.id));
-        const cleanDeck = JSON.parse(JSON.stringify(deck));
+      saveDecksToCloud: async (uid, decks) => {
+        const docRef = doc(db, "users", uid, "appData", "main");
+        const cleanData = JSON.parse(JSON.stringify(decks));
         await setDoc(docRef, {
-          ...cleanDeck,
+          payload: cleanData,
           updatedAt: Date.now()
         });
       },
-
-      // 1つのデッキをクラウドから削除
-      deleteSingleDeckFromCloud: async (uid, deckId) => {
-        const docRef = doc(db, "users", uid, "decks", String(deckId));
-        await deleteDoc(docRef);
-      },
-
-      // 全デッキを一括同期（インポート・リセット・初回移行用）
-      syncAllDecksToCloud: async (uid, decks) => {
-        const decksColRef = collection(db, "users", uid, "decks");
-        const existingSnap = await getDocs(decksColRef);
-        const newIds = new Set(decks.map(d => String(d.id)));
-
-        const batch = writeBatch(db);
-        // クラウド側にあってローカルに無いデッキは削除
-        existingSnap.forEach((docSnap) => {
-          if (!newIds.has(docSnap.id)) {
-            batch.delete(docSnap.ref);
-          }
-        });
-
-        // 全デッキを個別のドキュメントとして書き込み
-        decks.forEach((deck) => {
-          const docRef = doc(db, "users", uid, "decks", String(deck.id));
-          const cleanDeck = JSON.parse(JSON.stringify(deck));
-          batch.set(docRef, {
-            ...cleanDeck,
-            updatedAt: Date.now()
-          });
-        });
-
-        await batch.commit();
-      },
-
-      // クラウドから分割された全デッキを読み込み（旧形式からの自動移行付き）
       loadDecksFromCloud: async (uid) => {
-        const decksColRef = collection(db, "users", uid, "decks");
-        const querySnap = await getDocs(decksColRef);
-
-        if (!querySnap.empty) {
-          const loaded = [];
-          querySnap.forEach((docSnap) => {
-            const data = docSnap.data();
-            loaded.push({
-              ...data,
-              id: String(data.id || docSnap.id),
-              cards: Array.isArray(data.cards) ? data.cards : []
-            });
-          });
-          // 作成日時の新しい順に並べる
-          loaded.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-          return loaded;
-        }
-
-        // 分割コレクションが空の場合、旧データ（appData/main）があれば自動移行する
-        const legacyDocRef = doc(db, "users", uid, "appData", "main");
-        const legacySnap = await getDoc(legacyDocRef);
-        if (legacySnap.exists() && Array.isArray(legacySnap.data().payload)) {
-          const legacyDecks = legacySnap.data().payload;
-          if (legacyDecks.length > 0) {
-            const batch = writeBatch(db);
-            legacyDecks.forEach((deck) => {
-              const docRef = doc(db, "users", uid, "decks", String(deck.id));
-              const cleanDeck = JSON.parse(JSON.stringify(deck));
-              batch.set(docRef, {
-                ...cleanDeck,
-                updatedAt: Date.now()
-              });
-            });
-            await batch.commit();
-            await deleteDoc(legacyDocRef); // 移行完了後に旧データを削除
-          }
-          return legacyDecks;
-        }
-
-        return null;
+        const docRef = doc(db, "users", uid, "appData", "main");
+        const docSnap = await getDoc(docRef);
+        return docSnap.exists() ? docSnap.data().payload : null;
       }
     };
 
@@ -209,6 +129,93 @@
 
     // --- SAMPLE DEFAULT DECKS ---
     const DEFAULT_DECKS = [];
+
+    // --- FORGETTING CURVE DATE HELPERS (YYYY-MM-DD) ---
+    const getTodayDateStr = () => {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    };
+
+    const addDaysToDateStr = (baseDateStr, days) => {
+      const [y, m, d] = baseDateStr.split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      dt.setDate(dt.getDate() + days);
+      const ny = dt.getFullYear();
+      const nm = String(dt.getMonth() + 1).padStart(2, '0');
+      const nd = String(dt.getDate()).padStart(2, '0');
+      return `${ny}-${nm}-${nd}`;
+    };
+
+    // 既存の習得済み単語で日付未設定のものを「今日習得（1日後が次回復習日）」として補完
+    const normalizeCardReviewState = (card) => {
+      if (!card) return card;
+      const today = getTodayDateStr();
+      if (card.mastered) {
+        const interval = (typeof card.reviewInterval === 'number' && card.reviewInterval >= 1) ? card.reviewInterval : 1;
+        const lastReviewedDate = card.lastReviewedDate || today;
+        const nextReviewDate = card.nextReviewDate || addDaysToDateStr(lastReviewedDate, interval);
+        return {
+          ...card,
+          mastered: true,
+          reviewInterval: interval,
+          lastReviewedDate,
+          nextReviewDate
+        };
+      }
+      return {
+        ...card,
+        mastered: false,
+        reviewInterval: 0,
+        lastReviewedDate: card.lastReviewedDate || null,
+        nextReviewDate: null
+      };
+    };
+
+    const normalizeDecksReviewState = (deckList) => {
+      if (!Array.isArray(deckList)) return [];
+      return deckList.map(deck => ({
+        ...deck,
+        cards: Array.isArray(deck.cards) ? deck.cards.map(normalizeCardReviewState) : []
+      }));
+    };
+
+    // 忘却曲線による復習対象判定（習得済み かつ 次回予定日が今日以前）
+    const isCardDueForReview = (card) => {
+      if (!card || !card.mastered) return false;
+      const today = getTodayDateStr();
+      const nextDate = card.nextReviewDate || addDaysToDateStr(today, 1);
+      return nextDate <= today;
+    };
+
+    // 学習回答時の忘却曲線ステータス更新（1日後 -> 2日後 -> 4日後 -> 8日後...）
+    const applyReviewOutcome = (card, isMastered) => {
+      const today = getTodayDateStr();
+      if (!isMastered) {
+        return {
+          ...card,
+          mastered: false,
+          reviewInterval: 0,
+          lastReviewedDate: today,
+          nextReviewDate: null
+        };
+      }
+
+      // 初回習得時は1日後、既に習得済みの場合は前回間隔の2倍
+      const nextInterval = card.mastered && card.reviewInterval >= 1
+        ? card.reviewInterval * 2
+        : 1;
+
+      return {
+        ...card,
+        mastered: true,
+        reviewInterval: nextInterval,
+        lastReviewedDate: today,
+        nextReviewDate: addDaysToDateStr(today, nextInterval)
+      };
+    };
 
     // PRESET COLOR MAP
     const COLOR_MAP = {
@@ -250,13 +257,13 @@
     // FILTER MODES CONFIG
     const FILTER_MODES = {
       unmastered: { name: "習得モード", desc: "未習得の単語のみ出題", badge: "bg-amber-100 text-amber-800 border-amber-200" },
-      mastered: { name: "復習モード", desc: "習得済みの単語のみ出題", badge: "bg-emerald-100 text-emerald-800 border-emerald-200" },
+      mastered: { name: "復習モード", desc: "忘却曲線に基づき復習時期の単語を出題", badge: "bg-emerald-100 text-emerald-800 border-emerald-200" },
       all: { name: "テストモード", desc: "習得・未習得に関係なく全出題", badge: "bg-indigo-100 text-indigo-800 border-indigo-200" }
     };
 
     // Firebase Auth エラーコードの日本語変換
     const getAuthErrorMessage = (error) => {
-      const code = error?.code || '';
+      const code = error.code || '';
       switch (code) {
         case 'auth/invalid-email':
           return 'メールアドレスの形式が正しくありません。';
@@ -275,7 +282,7 @@
         case 'auth/operation-not-allowed':
           return 'Firebaseコンソールで「メール/パスワード」ログインが有効になっていません。';
         default:
-          return error?.message || '認証エラーが発生しました。';
+          return error.message || '認証エラーが発生しました。';
       }
     };
 
@@ -309,10 +316,15 @@
 
     // --- MAIN APP COMPONENT ---
     function App() {
-      // Load Decks from LocalStorage or fallback
+      // Load Decks from LocalStorage or fallback（既存習得済みは今日習得扱いとして正規化）
       const [decks, setDecks] = useState(() => {
         const saved = localStorage.getItem('VOCAB_FLASHCARDS_DECKS_V1');
-        return saved ? JSON.parse(saved) : DEFAULT_DECKS;
+        const parsed = saved ? JSON.parse(saved) : DEFAULT_DECKS;
+        const normalized = normalizeDecksReviewState(parsed);
+        if (saved) {
+          localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(normalized));
+        }
+        return normalized;
       });
 
       // Firebase Auth States
@@ -336,45 +348,18 @@
       const [editingDeck, setEditingDeck] = useState(null);
       const [studySetupModalDeck, setStudySetupModalDeck] = useState(null);
 
-      // 状態をローカル保存する共通処理
-      const updateLocalDecks = (nextDecks) => {
-        setDecks(nextDecks);
-        latestDecksRef.current = nextDecks;
-        localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(nextDecks));
-      };
+      // 明示的なタイミングでのみローカル保存＆クラウド同期を行う関数
+      const commitAndSyncDecks = async (nextDecks) => {
+        const normalizedDecks = normalizeDecksReviewState(nextDecks);
+        setDecks(normalizedDecks);
+        latestDecksRef.current = normalizedDecks;
+        localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(normalizedDecks));
 
-      // 変更された1デッキだけをピンポイントでクラウド保存
-      const syncSingleDeck = async (nextDecks, targetDeck) => {
-        updateLocalDecks(nextDecks);
-        if (user && isCloudReadyRef.current && window.FirebaseBridge && targetDeck) {
-          try {
-            await window.FirebaseBridge.saveSingleDeckToCloud(user.uid, targetDeck);
-          } catch (err) {
-            console.error('デッキ保存エラー:', err);
-          }
-        }
-      };
-
-      // 削除された1デッキだけをピンポイントでクラウドから削除
-      const removeSingleDeck = async (nextDecks, deletedDeckId) => {
-        updateLocalDecks(nextDecks);
         if (user && isCloudReadyRef.current && window.FirebaseBridge) {
           try {
-            await window.FirebaseBridge.deleteSingleDeckFromCloud(user.uid, deletedDeckId);
+            await window.FirebaseBridge.saveDecksToCloud(user.uid, normalizedDecks);
           } catch (err) {
-            console.error('デッキ削除エラー:', err);
-          }
-        }
-      };
-
-      // 全デッキを一括でクラウド同期（インポート・リセット用）
-      const syncAllDecks = async (nextDecks) => {
-        updateLocalDecks(nextDecks);
-        if (user && isCloudReadyRef.current && window.FirebaseBridge) {
-          try {
-            await window.FirebaseBridge.syncAllDecksToCloud(user.uid, nextDecks);
-          } catch (err) {
-            console.error('一括同期エラー:', err);
+            console.error('クラウド保存エラー:', err);
           }
         }
       };
@@ -396,9 +381,12 @@
               try {
                 const cloudDecks = await fb.loadDecksFromCloud(currentUser.uid);
                 if (Array.isArray(cloudDecks)) {
-                  updateLocalDecks(cloudDecks);
+                  const normalizedCloud = normalizeDecksReviewState(cloudDecks);
+                  setDecks(normalizedCloud);
+                  latestDecksRef.current = normalizedCloud;
+                  localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(normalizedCloud));
                 } else if (latestDecksRef.current.length > 0) {
-                  await fb.syncAllDecksToCloud(currentUser.uid, latestDecksRef.current);
+                  await fb.saveDecksToCloud(currentUser.uid, latestDecksRef.current);
                 }
                 isCloudReadyRef.current = true;
               } catch (err) {
@@ -431,37 +419,29 @@
         return decks.find(d => d.id === activeDeckId) || null;
       }, [decks, activeDeckId]);
 
-      // Deck Handlers（デッキ作成・編集完了時：1デッキだけ保存）
+      // Deck Handlers（デッキ編集完了時）
       const handleSaveDeck = (deckData) => {
         let nextDecks;
-        let savedDeck;
         if (deckData.id) {
-          nextDecks = latestDecksRef.current.map(d => {
-            if (d.id === deckData.id) {
-              savedDeck = { ...d, ...deckData };
-              return savedDeck;
-            }
-            return d;
-          });
+          nextDecks = latestDecksRef.current.map(d => d.id === deckData.id ? { ...d, ...deckData } : d);
         } else {
-          savedDeck = {
+          const newDeck = {
             ...deckData,
             id: 'deck_' + Date.now(),
             createdAt: Date.now(),
             cards: []
           };
-          nextDecks = [savedDeck, ...latestDecksRef.current];
+          nextDecks = [newDeck, ...latestDecksRef.current];
         }
-        syncSingleDeck(nextDecks, savedDeck);
+        commitAndSyncDecks(nextDecks);
         setDeckModalOpen(false);
         setEditingDeck(null);
       };
 
-      // デッキ削除時：1デッキだけ削除
       const handleDeleteDeck = (deckId) => {
         if (confirm('このカードセットを削除してもよろしいですか？（含まれる単語も全て削除されます）')) {
           const nextDecks = latestDecksRef.current.filter(d => d.id !== deckId);
-          removeSingleDeck(nextDecks, deckId);
+          commitAndSyncDecks(nextDecks);
           if (activeDeckId === deckId) {
             setActiveDeckId(null);
             setCurrentView('deck-list');
@@ -469,51 +449,38 @@
         }
       };
 
-      // 単語管理画面で「完了」ボタンを押した時（その1デッキだけ保存）
+      // 単語管理画面で「完了」ボタンを押した時のみ反映・同期
       const handleCompleteCardEdit = (updatedCards) => {
         if (!activeDeckId) return;
-        let targetDeck = null;
-        const nextDecks = latestDecksRef.current.map(d => {
-          if (d.id === activeDeckId) {
-            targetDeck = { ...d, cards: updatedCards };
-            return targetDeck;
-          }
-          return d;
-        });
-        syncSingleDeck(nextDecks, targetDeck);
+        const nextDecks = latestDecksRef.current.map(d =>
+          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
+        );
+        commitAndSyncDecks(nextDecks);
         setCurrentView('deck-list');
         setActiveDeckId(null);
       };
 
-      // 単語管理画面から学習モードを開く際に未保存分を確定・同期（その1デッキだけ保存）
+      // 単語管理画面から学習モードを開く際に未保存分を確定・同期
       const handleSaveAndOpenStudySetup = (updatedCards) => {
         if (!activeDeckId) return;
-        let targetDeck = null;
-        const nextDecks = latestDecksRef.current.map(d => {
-          if (d.id === activeDeckId) {
-            targetDeck = { ...d, cards: updatedCards };
-            return targetDeck;
-          }
-          return d;
-        });
-        syncSingleDeck(nextDecks, targetDeck);
-        if (targetDeck) {
-          setStudySetupModalDeck(targetDeck);
+        const nextDecks = latestDecksRef.current.map(d =>
+          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
+        );
+        commitAndSyncDecks(nextDecks);
+        const normalized = normalizeDecksReviewState(nextDecks);
+        const updatedDeck = normalized.find(d => d.id === activeDeckId);
+        if (updatedDeck) {
+          setStudySetupModalDeck(updatedDeck);
         }
       };
 
-      // カード学習終了時（その1デッキだけ保存）
+      // カード学習終了時のみ反映・同期
       const handleFinishStudy = (updatedCards) => {
         if (!activeDeckId) return;
-        let targetDeck = null;
-        const nextDecks = latestDecksRef.current.map(d => {
-          if (d.id === activeDeckId) {
-            targetDeck = { ...d, cards: updatedCards };
-            return targetDeck;
-          }
-          return d;
-        });
-        syncSingleDeck(nextDecks, targetDeck);
+        const nextDecks = latestDecksRef.current.map(d =>
+          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
+        );
+        commitAndSyncDecks(nextDecks);
       };
 
       const handleStartStudyWithConfig = (filter, mode) => {
@@ -531,13 +498,13 @@
         const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(decks, null, 2));
         const downloadAnchor = document.createElement('a');
         downloadAnchor.setAttribute("href", dataStr);
-        downloadAnchor.setAttribute("download", `vocab_master_backup_${new Date().toISOString().slice(0, 10)}.json`);
+        downloadAnchor.setAttribute("download", `vocab_master_backup_${getTodayDateStr()}.json`);
         document.body.appendChild(downloadAnchor);
         downloadAnchor.click();
         downloadAnchor.remove();
       };
 
-      // Import Data from JSON（複数デッキ一括同期）
+      // Import Data from JSON
       const handleImportData = (event) => {
         const file = event.target.files[0];
         if (!file) return;
@@ -562,14 +529,17 @@
                 description: String(d.description || ''),
                 color: d.color || 'indigo',
                 createdAt: d.createdAt || Date.now(),
-                cards: cardsRaw.map((c, cIdx) => ({
+                cards: cardsRaw.map((c, cIdx) => normalizeCardReviewState({
                   id: String(c.id || 'card_' + Date.now() + '_' + cIdx),
                   word: String(c.word || c.english || c.term || ''),
                   meaning: String(c.meaning || c.japanese || c.definition || ''),
                   partOfSpeech: String(c.partOfSpeech || c.pos || ''),
                   example: String(c.example || ''),
                   exampleMeaning: String(c.exampleMeaning || c.example_meaning || ''),
-                  mastered: !!c.mastered
+                  mastered: !!c.mastered,
+                  reviewInterval: typeof c.reviewInterval === 'number' ? c.reviewInterval : undefined,
+                  lastReviewedDate: c.lastReviewedDate || undefined,
+                  nextReviewDate: c.nextReviewDate || undefined
                 }))
               };
             });
@@ -602,7 +572,7 @@
             });
 
             const nextDecks = [...updatedDecks, ...Array.from(importedDeckMap.values())];
-            syncAllDecks(nextDecks);
+            commitAndSyncDecks(nextDecks);
 
             alert('データを正常に読み込み・統合しました！');
           } catch (err) {
@@ -617,7 +587,7 @@
       // Reset Sample Data
       const handleResetData = () => {
         if (confirm('全てのデッキをデフォルトの初期状態にリセットしますか？現在の追加データは上書きされます。')) {
-          syncAllDecks(DEFAULT_DECKS);
+          commitAndSyncDecks(DEFAULT_DECKS);
         }
       };
 
@@ -751,7 +721,7 @@
 
     // --- MODAL: EMAIL AUTH (LOGIN / REGISTER / RESET PASSWORD) ---
     function AuthModal({ onClose }) {
-      const [mode, setMode] = useState('login');
+      const [mode, setMode] = useState('login'); // 'login' | 'register'
       const [email, setEmail] = useState('');
       const [password, setPassword] = useState('');
       const [loading, setLoading] = useState(false);
@@ -813,6 +783,7 @@
               <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600"><IconX /></button>
             </div>
 
+            {/* タブ切り替え */}
             <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl">
               <button
                 type="button"
@@ -908,6 +879,7 @@
     function DeckListView({ decks, onOpenStudySetup, onSelectManageDeck, onNewDeck, onEditDeck, onDeleteDeck, onResetData }) {
       return (
         <div className="space-y-6">
+          {/* Top Banner */}
           <div className="bg-gradient-to-r from-slate-800 to-indigo-900 rounded-2xl p-6 text-white shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/30 text-indigo-200 mb-2 border border-indigo-400/30">
@@ -927,11 +899,13 @@
             </button>
           </div>
 
+          {/* Decks Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {decks.map(deck => {
               const cardList = Array.isArray(deck.cards) ? deck.cards : [];
               const total = cardList.length;
               const mastered = cardList.filter(c => c && c.mastered).length;
+              const dueCount = cardList.filter(isCardDueForReview).length;
               const percent = total > 0 ? Math.round((mastered / total) * 100) : 0;
               const theme = getDeckTheme(deck.color);
 
@@ -945,9 +919,16 @@
                   <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
                     <div>
                       <div className="flex items-start justify-between">
-                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${theme.lightClass}`} style={theme.lightStyle}>
-                          {total} 単語
-                        </span>
+                        <div className="flex items-center space-x-1.5 flex-wrap gap-y-1">
+                          <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${theme.lightClass}`} style={theme.lightStyle}>
+                            {total} 単語
+                          </span>
+                          {dueCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              復習時期 {dueCount}件
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center space-x-1">
                           <button
                             onClick={() => onEditDeck(deck)}
@@ -1055,6 +1036,9 @@
             ...cardData,
             id: 'card_' + Date.now(),
             mastered: false,
+            reviewInterval: 0,
+            lastReviewedDate: null,
+            nextReviewDate: null,
             createdAt: Date.now()
           };
           setDraftCards(prev => [...prev, newCard]);
@@ -1072,7 +1056,28 @@
       };
 
       const handleToggleMastered = (cardId) => {
-        setDraftCards(prev => prev.map(c => c.id === cardId ? { ...c, mastered: !c.mastered } : c));
+        const today = getTodayDateStr();
+        setDraftCards(prev => prev.map(c => {
+          if (c.id !== cardId) return c;
+          const nextMastered = !c.mastered;
+          if (nextMastered) {
+            return {
+              ...c,
+              mastered: true,
+              reviewInterval: 1,
+              lastReviewedDate: today,
+              nextReviewDate: addDaysToDateStr(today, 1)
+            };
+          } else {
+            return {
+              ...c,
+              mastered: false,
+              reviewInterval: 0,
+              lastReviewedDate: today,
+              nextReviewDate: null
+            };
+          }
+        }));
         setHasUnsavedChanges(true);
       };
 
@@ -1210,79 +1215,91 @@
           ) : (
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="divide-y divide-slate-100">
-                {filteredCards.map((card) => (
-                  <div key={card.id} className="p-4 hover:bg-slate-50/80 transition flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div className="flex items-start space-x-3 flex-1">
-                      <button
-                        onClick={() => handleToggleMastered(card.id)}
-                        className={`mt-1 w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition ${
-                          card.mastered
-                            ? 'bg-emerald-500 border-emerald-500 text-white'
-                            : 'border-slate-300 text-transparent hover:border-emerald-400'
-                        }`}
-                        title={card.mastered ? '習得済み (クリックで未習得へ)' : '未習得 (クリックで習得済みへ)'}
-                      >
-                        <IconCheck />
-                      </button>
+                {filteredCards.map((card) => {
+                  const isDue = isCardDueForReview(card);
+                  return (
+                    <div key={card.id} className="p-4 hover:bg-slate-50/80 transition flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="flex items-start space-x-3 flex-1">
+                        <button
+                          onClick={() => handleToggleMastered(card.id)}
+                          className={`mt-1 w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition ${
+                            card.mastered
+                              ? 'bg-emerald-500 border-emerald-500 text-white'
+                              : 'border-slate-300 text-transparent hover:border-emerald-400'
+                          }`}
+                          title={card.mastered ? '習得済み (クリックで未習得へ)' : '未習得 (クリックで習得済みへ)'}
+                        >
+                          <IconCheck />
+                        </button>
 
-                      <div className="space-y-1 flex-1">
-                        <div className="flex items-center space-x-2 flex-wrap">
-                          <span className="font-bold text-lg text-slate-800">{card.word}</span>
-                          {card.word && (
-                            <button
-                              onClick={() => speakText(card.word)}
-                              className="p-1 text-slate-400 hover:text-brand-600 transition"
-                              title="発音を再生"
-                            >
-                              <IconVolume />
-                            </button>
-                          )}
-                          {card.partOfSpeech && (
-                            <span className="px-2 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-md">
-                              {card.partOfSpeech}
-                            </span>
-                          )}
-                        </div>
-
-                        <p className="text-sm font-semibold text-slate-700">{card.meaning}</p>
-
-                        {card.example && (
-                          <div className="text-xs text-slate-500 bg-slate-50 p-2 rounded-lg border border-slate-100 mt-1">
-                            <div className="flex items-center justify-between">
-                              <span className="italic font-sans text-slate-700">{card.example}</span>
+                        <div className="space-y-1 flex-1">
+                          <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+                            <span className="font-bold text-lg text-slate-800">{card.word}</span>
+                            {card.word && (
                               <button
-                                onClick={() => speakText(card.example)}
-                                className="p-1 text-slate-400 hover:text-brand-600 shrink-0 ml-1"
+                                onClick={() => speakText(card.word)}
+                                className="p-1 text-slate-400 hover:text-brand-600 transition"
+                                title="発音を再生"
                               >
                                 <IconVolume />
                               </button>
-                            </div>
-                            {card.exampleMeaning && (
-                              <p className="text-slate-500 mt-0.5">{card.exampleMeaning}</p>
+                            )}
+                            {card.partOfSpeech && (
+                              <span className="px-2 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-md">
+                                {card.partOfSpeech}
+                              </span>
+                            )}
+                            {card.mastered && card.nextReviewDate && (
+                              <span className={`px-2 py-0.5 text-[10px] font-semibold rounded-md ${
+                                isDue
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}>
+                                {isDue ? `復習時期 (${card.nextReviewDate})` : `次回: ${card.nextReviewDate} (${card.reviewInterval}日後)`}
+                              </span>
                             )}
                           </div>
-                        )}
+
+                          <p className="text-sm font-semibold text-slate-700">{card.meaning}</p>
+
+                          {card.example && (
+                            <div className="text-xs text-slate-500 bg-slate-50 p-2 rounded-lg border border-slate-100 mt-1">
+                              <div className="flex items-center justify-between">
+                                <span className="italic font-sans text-slate-700">{card.example}</span>
+                                <button
+                                  onClick={() => speakText(card.example)}
+                                  className="p-1 text-slate-400 hover:text-brand-600 shrink-0 ml-1"
+                                >
+                                  <IconVolume />
+                                </button>
+                              </div>
+                              {card.exampleMeaning && (
+                                <p className="text-slate-500 mt-0.5">{card.exampleMeaning}</p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end space-x-2 shrink-0 border-t md:border-t-0 pt-2 md:pt-0 border-slate-100">
+                        <button
+                          onClick={() => { setEditingCard(card); setCardModalOpen(true); }}
+                          className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition"
+                          title="編集"
+                        >
+                          <IconEdit />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteCard(card.id)}
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-lg transition"
+                          title="削除"
+                        >
+                          <IconTrash />
+                        </button>
                       </div>
                     </div>
-
-                    <div className="flex items-center justify-end space-x-2 shrink-0 border-t md:border-t-0 pt-2 md:pt-0 border-slate-100">
-                      <button
-                        onClick={() => { setEditingCard(card); setCardModalOpen(true); }}
-                        className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition"
-                        title="編集"
-                      >
-                        <IconEdit />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteCard(card.id)}
-                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-lg transition"
-                        title="削除"
-                      >
-                        <IconTrash />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1306,7 +1323,7 @@
       const [cards, setCards] = useState(() => {
         const base = Array.isArray(deck.cards) ? deck.cards : [];
         if (studyFilter === 'unmastered') return base.filter(c => c && !c.mastered);
-        if (studyFilter === 'mastered') return base.filter(c => c && c.mastered);
+        if (studyFilter === 'mastered') return base.filter(isCardDueForReview);
         return [...base];
       });
 
@@ -1365,8 +1382,9 @@
       const handleAnswer = (isMastered) => {
         if (!currentCard || sessionCompleted) return;
 
+        // 忘却曲線（1日後 -> 2日後 -> 4日後...）に基づいて日付・間隔を更新
         const nextAllCards = localAllCards.map(c =>
-          c.id === currentCard.id ? { ...c, mastered: isMastered } : c
+          c.id === currentCard.id ? applyReviewOutcome(c, isMastered) : c
         );
         setLocalAllCards(nextAllCards);
         hasChangesRef.current = true;
@@ -1381,6 +1399,7 @@
         if (currentIndex < cards.length - 1) {
           setCurrentIndex(prev => prev + 1);
         } else {
+          // カード終了時にまとめて反映・同期
           setSessionCompleted(true);
           hasChangesRef.current = false;
           onFinishStudy(nextAllCards);
@@ -1405,10 +1424,12 @@
       const handleRestart = () => {
         let nextCards = [];
         if (studyFilter === 'unmastered') nextCards = localAllCards.filter(c => c && !c.mastered);
-        else if (studyFilter === 'mastered') nextCards = localAllCards.filter(c => c && c.mastered);
+        else if (studyFilter === 'mastered') nextCards = localAllCards.filter(isCardDueForReview);
         else nextCards = [...localAllCards];
 
-        if (nextCards.length === 0) nextCards = [...localAllCards];
+        if (nextCards.length === 0 && studyFilter !== 'mastered') {
+          nextCards = [...localAllCards];
+        }
 
         setCards(nextCards);
         setCurrentIndex(0);
@@ -1423,7 +1444,9 @@
             <div className="text-4xl">📭</div>
             <h3 className="text-xl font-bold text-slate-800">出題対象の単語がありません</h3>
             <p className="text-slate-500 text-sm">
-              選択された「{currentFilterInfo.name}」に該当する単語が存在しないか、全て学習完了しています。
+              {studyFilter === 'mastered'
+                ? '現在復習時期を迎えている単語はありません。次回予定日になると出題されます。'
+                : `選択された「${currentFilterInfo.name}」に該当する単語が存在しないか、全て学習完了しています。`}
             </p>
             <button onClick={onBack} className="mt-2 px-5 py-2.5 bg-brand-600 text-white text-xs rounded-xl font-semibold hover:bg-brand-500 transition">
               デッキ一覧へ戻る
@@ -1671,12 +1694,14 @@
               </div>
 
               <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
-                <button
-                  onClick={handleRestart}
-                  className="px-5 py-3 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-sm rounded-xl transition"
-                >
-                  もう一度学習する
-                </button>
+                {studyFilter !== 'mastered' && (
+                  <button
+                    onClick={handleRestart}
+                    className="px-5 py-3 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-sm rounded-xl transition"
+                  >
+                    もう一度学習する
+                  </button>
+                )}
                 <button
                   onClick={onBack}
                   className="px-5 py-3 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-sm rounded-xl transition"
@@ -1697,7 +1722,7 @@
 
       const cardList = Array.isArray(deck.cards) ? deck.cards : [];
       const unmasteredCount = useMemo(() => cardList.filter(c => c && !c.mastered).length, [cardList]);
-      const masteredCount = useMemo(() => cardList.filter(c => c && c.mastered).length, [cardList]);
+      const dueReviewCount = useMemo(() => cardList.filter(isCardDueForReview).length, [cardList]);
       const totalCount = cardList.length;
 
       return (
@@ -1747,10 +1772,10 @@
                     <div className="font-bold text-sm text-slate-800 flex items-center">
                       <span>🔄 復習モード</span>
                     </div>
-                    <p className="text-xs text-slate-500 mt-0.5">習得済みの単語のみ出題</p>
+                    <p className="text-xs text-slate-500 mt-0.5">忘却曲線に基づき復習時期の単語を出題</p>
                   </div>
                   <span className="px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-100 text-emerald-800">
-                    {masteredCount} 件
+                    {dueReviewCount} 件
                   </span>
                 </button>
 
