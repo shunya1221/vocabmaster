@@ -225,6 +225,19 @@
       }
     };
 
+    const FACILITY_KEYS = [
+      'transceiver',
+      'detector',
+      'cruiser',
+      'refinery',
+      'stardust',
+      'plant',
+      'squirrel',
+      'satellite',
+      'radioactive',
+      'rocket'
+    ];
+
     // React側（text/babel）から安全に呼び出せるようにブリッジを公開
     window.FirebaseBridge = {
       auth,
@@ -235,24 +248,19 @@
       logout: () => signOut(auth),
       onAuthChange: (callback) => onAuthStateChanged(auth, callback),
 
-      // 変更があった1デッキのみ保存（users/{uid}/decks/{deckId}）
       saveDeckToCloud: async (uid, deck) => {
         if (!deck || !deck.id) return;
         const deckRef = doc(db, "users", uid, "decks", String(deck.id));
         await setDoc(deckRef, packDeck(deck));
       },
 
-      // 指定した1デッキのみ削除
       deleteDeckFromCloud: async (uid, deckId) => {
         if (!deckId) return;
         const deckRef = doc(db, "users", uid, "decks", String(deckId));
         await deleteDoc(deckRef);
       },
 
-      // 複数デッキを一括保存（初回同期・インポート時用）
       saveAllDecksToCloud: saveAllDecksInternal,
-
-      // 複数デッキを一括削除（リセット時用）
       deleteAllDecksFromCloud: deleteAllDecksInternal,
 
       // ストリークデータの保存・読み込み（users/{uid}/meta/stats）
@@ -281,14 +289,13 @@
       saveCosmosToCloud: async (uid, cosmosData) => {
         const cosmosRef = doc(db, "users", uid, "meta", "cosmos");
         const facilities = cosmosData.facilities || {};
+        const packedFacilities = {};
+        for (const key of FACILITY_KEYS) {
+          packedFacilities[key] = Number(facilities[key] || 0);
+        }
         await setDoc(cosmosRef, {
-          vp: Math.floor(Number(cosmosData.points || 0)),
-          f: {
-            probe: Number(facilities.probe || 0),
-            station: Number(facilities.station || 0),
-            nebula: Number(facilities.nebula || 0),
-            singularity: Number(facilities.singularity || 0)
-          },
+          vp: Number(cosmosData.points || 0),
+          f: packedFacilities,
           u: Date.now()
         });
       },
@@ -299,18 +306,16 @@
         if (!snap.exists()) return null;
         const d = snap.data();
         const f = d.f || {};
+        const loadedFacilities = {};
+        for (const key of FACILITY_KEYS) {
+          loadedFacilities[key] = Number(f[key] || 0);
+        }
         return {
           points: Number(d.vp ?? 0),
-          facilities: {
-            probe: Number(f.probe || 0),
-            station: Number(f.station || 0),
-            nebula: Number(f.nebula || 0),
-            singularity: Number(f.singularity || 0)
-          }
+          facilities: loadedFacilities
         };
       },
 
-      // 全デッキ読み込み（旧形式 users/{uid}/appData/main からの自動移行付き）
       loadDecksFromCloud: async (uid) => {
         const decksCol = collection(db, "users", uid, "decks");
         const snapshot = await getDocs(decksCol);
@@ -324,7 +329,6 @@
           return loaded;
         }
 
-        // 新形式が空の場合、旧ドキュメント（appData/main）から自動移行
         const legacyRef = doc(db, "users", uid, "appData", "main");
         const legacySnap = await getDoc(legacyRef);
         if (legacySnap.exists()) {
@@ -351,76 +355,156 @@
     // --- SAMPLE DEFAULT DECKS ---
     const DEFAULT_DECKS = [];
 
-    // --- COSMIC FACILITIES CONFIG（ミニゲーム「語彙宇宙」用：宇宙施設） ---
+    // クラウド自動同期間隔：1時間（3,600,000ミリ秒）
+    const CLOUD_SYNC_INTERVAL_MS = 60 * 60 * 1000;
+
+    // --- COSMIC FACILITIES CONFIG（言語惑星『Vocab-54』の開発：基礎CPS定数アップグレード） ---
     const COSMIC_FACILITIES = [
       {
-        id: 'probe',
-        icon: '🛰️',
-        name: '言語観測衛星',
-        desc: '1タップあたりのVP獲得量を強化（+1 × 単語ボーナス）',
-        baseCost: 25,
-        growth: 1.65
+        id: 'transceiver',
+        icon: '📻',
+        name: '新型トランシーバー',
+        desc: 'より効率的な探索を可能にする',
+        baseCost: 15,
+        baseCps: 0.1
       },
       {
-        id: 'station',
-        icon: '🛸',
-        name: '軌道翻訳ステーション',
-        desc: '基礎CPS（連続日数×学習済単語）の倍率を +0.5倍',
+        id: 'detector',
+        icon: '📡',
+        name: '言語発見器',
+        desc: 'より精度の高い言語発見を可能にする',
         baseCost: 100,
-        growth: 2.05
+        baseCps: 1
       },
       {
-        id: 'nebula',
-        icon: '🌌',
-        name: '星雲シンセサイザー',
-        desc: '基礎CPS倍率を +2.0倍（深宇宙の語彙エネルギーを収集）',
-        baseCost: 1200,
-        growth: 2.3
+        id: 'cruiser',
+        icon: '🚙',
+        name: 'ランドクルーザー',
+        desc: '行動範囲が広がる',
+        baseCost: 1100,
+        baseCps: 8
       },
       {
-        id: 'singularity',
-        icon: '🕳️',
-        name: '知識の特異点炉',
-        desc: '基礎CPS倍率を +10.0倍（全宇宙の言語体系を演算）',
-        baseCost: 15000,
-        growth: 2.6
+        id: 'refinery',
+        icon: '🏭',
+        name: '言語ガス精錬所',
+        desc: '地殻から言語ガスを取り出し活用する',
+        baseCost: 12000,
+        baseCps: 47
+      },
+      {
+        id: 'stardust',
+        icon: '🌠',
+        name: '言語の星屑',
+        desc: '流星から希少な鉱石を入手する',
+        baseCost: 130000,
+        baseCps: 260
+      },
+      {
+        id: 'plant',
+        icon: '🌱',
+        name: '言語プラント',
+        desc: '丹精込めて言語を栽培する',
+        baseCost: 1400000,
+        baseCps: 1400
+      },
+      {
+        id: 'squirrel',
+        icon: '🐿️',
+        name: '言語リス',
+        desc: '原生生物から言語を抽出する',
+        baseCost: 20000000,
+        baseCps: 7800
+      },
+      {
+        id: 'satellite',
+        icon: '🛰️',
+        name: '図書館型衛星',
+        desc: '空に浮かぶ衛星へとロケットを飛ばす',
+        baseCost: 330000000,
+        baseCps: 44000
+      },
+      {
+        id: 'radioactive',
+        icon: '☢️',
+        name: '放射性単語物質',
+        desc: '危険だが非常に高エネルギーな物質を扱う',
+        baseCost: 5100000000,
+        baseCps: 260000
+      },
+      {
+        id: 'rocket',
+        icon: '🚀',
+        name: '大型言語ロケット',
+        desc: '隣の言語惑星へ大規模な開発に向かう',
+        baseCost: 75000000000,
+        baseCps: 1600000
       }
     ];
 
-    const DEFAULT_COSMOS_STATE = {
-      points: 0,
-      facilities: {
-        probe: 0,
-        station: 0,
-        nebula: 0,
-        singularity: 0
-      }
+    const createEmptyFacilities = () => {
+      const obj = {};
+      COSMIC_FACILITIES.forEach(f => { obj[f.id] = 0; });
+      return obj;
     };
 
     const normalizeCosmosState = (raw) => {
-      if (!raw || typeof raw !== 'object') return { ...DEFAULT_COSMOS_STATE, facilities: { ...DEFAULT_COSMOS_STATE.facilities } };
+      const baseFac = createEmptyFacilities();
+      if (!raw || typeof raw !== 'object') {
+        return { points: 0, facilities: baseFac };
+      }
       const f = raw.facilities || {};
+      COSMIC_FACILITIES.forEach(item => {
+        baseFac[item.id] = Math.max(0, Number(f[item.id] || 0));
+      });
       return {
         points: Math.max(0, Number(raw.points ?? raw.vp ?? 0)),
-        facilities: {
-          probe: Math.max(0, Number(f.probe ?? (raw.clickLv ? raw.clickLv - 1 : 0))),
-          station: Math.max(0, Number(f.station ?? raw.autoMultLv ?? 0)),
-          nebula: Math.max(0, Number(f.nebula ?? 0)),
-          singularity: Math.max(0, Number(f.singularity ?? 0))
-        }
+        facilities: baseFac
       };
     };
 
+    // 施設コスト計算（購入ごとに 1.15倍）
     const getFacilityCost = (facility, count) => {
-      return Math.floor(facility.baseCost * Math.pow(facility.growth, count || 0));
+      return Math.ceil(facility.baseCost * Math.pow(1.15, count || 0));
     };
 
-    const getCosmosAutoMultiplier = (facilities) => {
+    // アップグレード施設による基礎 CPS（定数加算の合計）
+    const getBaseFacilityCps = (facilities) => {
       const f = facilities || {};
-      return 1
-        + (f.station || 0) * 0.5
-        + (f.nebula || 0) * 2.0
-        + (f.singularity || 0) * 10.0;
+      return COSMIC_FACILITIES.reduce((sum, item) => {
+        return sum + item.baseCps * (f[item.id] || 0);
+      }, 0);
+    };
+
+    // 語彙数＆連続日数による倍率計算（語彙習得が一番大きく影響する設計）
+    // 倍率 = 1 + (学習済単語数 × 0.1) + (連続学習日数 × 0.05)
+    const getVocabMultiplier = (totalMasteredWords, streakDays) => {
+      return 1 + (totalMasteredWords * 0.1) + (streakDays * 0.05);
+    };
+
+    // 大きな数値の読みやすいフォーマット（小数点付きCPSと million / billion 表示対応）
+    const formatNumber = (num, decimals = 0) => {
+      if (!Number.isFinite(num)) return '0';
+      const abs = Math.abs(num);
+      if (abs === 0) return '0';
+      if (abs < 10) {
+        return decimals > 0 ? num.toFixed(decimals) : Math.floor(num).toLocaleString();
+      }
+      if (abs < 1000000) {
+        return decimals > 0 && abs < 100
+          ? num.toFixed(decimals)
+          : Math.floor(num).toLocaleString();
+      }
+      if (abs < 1e9) return (num / 1e6).toFixed(2) + ' million';
+      if (abs < 1e12) return (num / 1e9).toFixed(2) + ' billion';
+      return (num / 1e12).toFixed(2) + ' trillion';
+    };
+
+    // 時刻フォーマット (HH:MM)
+    const formatTimeHM = (ts) => {
+      if (!ts) return '未同期';
+      const d = new Date(ts);
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     };
 
     // --- FORGETTING CURVE & STREAK DATE HELPERS (YYYY-MM-DD) ---
@@ -442,7 +526,6 @@
       return `${ny}-${nm}-${nd}`;
     };
 
-    // ストリーク状態の正規化（昨日より前が最終学習日なら連続日数を0にリセット）
     const normalizeStreakState = (rawStreak) => {
       const today = getTodayDateStr();
       const yesterday = addDaysToDateStr(today, -1);
@@ -463,7 +546,6 @@
       };
     };
 
-    // 既存の単語データにある lastReviewedDate から初期ストリークを推定
     const inferStreakFromDecks = (deckList) => {
       const today = getTodayDateStr();
       const yesterday = addDaysToDateStr(today, -1);
@@ -499,7 +581,6 @@
       };
     };
 
-    // 学習完了時のストリーク更新
     const advanceStreakOnStudy = (prevStreak) => {
       const normalized = normalizeStreakState(prevStreak);
       const today = getTodayDateStr();
@@ -522,7 +603,6 @@
       };
     };
 
-    // 既存の習得済み単語で日付未設定のものを「今日習得（1日後が次回復習日）」として補完
     const normalizeCardReviewState = (card) => {
       if (!card) return card;
       const today = getTodayDateStr();
@@ -555,7 +635,6 @@
       }));
     };
 
-    // 忘却曲線による復習対象判定
     const isCardDueForReview = (card) => {
       if (!card || !card.mastered) return false;
       const today = getTodayDateStr();
@@ -563,7 +642,6 @@
       return nextDate <= today;
     };
 
-    // 学習回答時の忘却曲線ステータス更新
     const applyReviewOutcome = (card, isMastered) => {
       const today = getTodayDateStr();
       if (!isMastered) {
@@ -589,15 +667,6 @@
       };
     };
 
-    // 大きな数値の読みやすいフォーマット
-    const formatNumber = (num) => {
-      if (!Number.isFinite(num)) return '0';
-      if (num < 10000) return Math.floor(num).toLocaleString();
-      if (num < 1e8) return (num / 10000).toFixed(2) + '万';
-      if (num < 1e12) return (num / 1e8).toFixed(2) + '億';
-      return (num / 1e12).toFixed(2) + '兆';
-    };
-
     // PRESET COLOR MAP
     const COLOR_MAP = {
       indigo: { bg: 'bg-indigo-500', lightBg: 'bg-indigo-50', text: 'text-indigo-600', border: 'border-indigo-200', ring: 'ring-indigo-500' },
@@ -608,7 +677,6 @@
       purple: { bg: 'bg-purple-500', lightBg: 'bg-purple-50', text: 'text-purple-600', border: 'border-purple-200', ring: 'ring-purple-500' }
     };
 
-    // DYNAMIC COLOR RESOLVER (プリセット・任意HEX・カラー名対応)
     const getDeckTheme = (colorInput) => {
       if (COLOR_MAP[colorInput]) {
         const p = COLOR_MAP[colorInput];
@@ -635,14 +703,12 @@
       };
     };
 
-    // FILTER MODES CONFIG
     const FILTER_MODES = {
       unmastered: { name: "習得モード", desc: "未習得の単語のみ出題", badge: "bg-amber-100 text-amber-800 border-amber-200" },
       mastered: { name: "復習モード", desc: "忘却曲線に基づき復習時期の単語を出題", badge: "bg-emerald-100 text-emerald-800 border-emerald-200" },
       all: { name: "テストモード", desc: "習得・未習得に関係なく全出題", badge: "bg-indigo-100 text-indigo-800 border-indigo-200" }
     };
 
-    // Firebase Auth エラーコードの日本語変換
     const getAuthErrorMessage = (error) => {
       const code = error.code || '';
       switch (code) {
@@ -684,8 +750,8 @@
     const IconSparkles = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" /></svg>;
     const IconCloud = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" /></svg>;
     const IconMail = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>;
+    const IconRefresh = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>;
 
-    // Utility: TTS Speak
     const speakText = (text, lang = 'en-US') => {
       if (!('speechSynthesis' in window) || !text) return;
       window.speechSynthesis.cancel();
@@ -695,16 +761,21 @@
       window.speechSynthesis.speak(utterance);
     };
 
-    // --- COSMIC CLICKER MINI-GAME MODAL（「語彙宇宙」ミニゲーム） ---
+    // --- COSMIC CLICKER MINI-GAME MODAL（「語彙宇宙：言語惑星『Vocab-54』の開発」） ---
     function CosmicClickerModal({
       streakDays,
       totalMasteredWords,
-      baseCps,
+      baseFacilityCps,
+      vocabMultiplier,
+      effectiveCps,
       cosmosState,
       isLoggedIn,
+      isSyncing,
+      lastSyncedAt,
+      hasUnsyncedCosmos,
       onManualClick,
       onBuyFacility,
-      onSaveNow,
+      onManualSync,
       onClose
     }) {
       const [popups, setPopups] = useState([]);
@@ -712,14 +783,9 @@
 
       const points = cosmosState.points || 0;
       const facilities = cosmosState.facilities || {};
-      const probeCount = facilities.probe || 0;
 
-      const autoMultiplier = getCosmosAutoMultiplier(facilities);
-      const effectiveCps = baseCps * autoMultiplier;
-
-      // 1タップあたりの獲得VP: (1 + probe数) * (1 + 学習済単語数 * 0.1)
-      const clickLevel = 1 + probeCount;
-      const clickPower = Math.max(1, Math.floor(clickLevel * (1 + totalMasteredWords * 0.1)));
+      // 1タップあたりの獲得VP: 語彙倍率 + 合計CPSの5%
+      const clickPower = Math.max(1, vocabMultiplier + effectiveCps * 0.05);
 
       const totalFacilitiesCount = Object.values(facilities).reduce((a, b) => a + (b || 0), 0);
 
@@ -740,23 +806,18 @@
         onManualClick(clickPower);
       };
 
-      const handleClose = () => {
-        if (onSaveNow) onSaveNow();
-        onClose();
-      };
-
       return (
         <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="cosmic-panel text-slate-100 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-indigo-400/35 space-y-5 max-h-[90vh] overflow-y-auto">
+          <div className="cosmic-panel text-slate-100 rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-indigo-400/35 space-y-5 max-h-[90vh] overflow-y-auto">
             {/* Header */}
             <div className="flex justify-between items-center border-b border-indigo-500/25 pb-3">
               <div>
                 <h3 className="font-extrabold text-lg text-white flex items-center space-x-1.5">
                   <span>🪐 語彙宇宙</span>
                 </h3>
-                <p className="text-xs text-indigo-200/80">学習の力で宇宙を開拓し VP を増やそう</p>
+                <p className="text-xs text-cyan-200/90 font-medium">言語惑星『Vocab-54』の開発</p>
               </div>
-              <button onClick={handleClose} className="p-1.5 text-slate-300 hover:text-white rounded-lg hover:bg-white/10">
+              <button onClick={onClose} className="p-1.5 text-slate-300 hover:text-white rounded-lg hover:bg-white/10">
                 <IconX />
               </button>
             </div>
@@ -766,36 +827,38 @@
               <div className="text-center">
                 <span className="text-[11px] font-semibold text-indigo-300 uppercase tracking-wider">保有 Vocab ポイント</span>
                 <div className="text-3xl sm:text-4xl font-black text-amber-300 tracking-tight mt-0.5 drop-shadow">
-                  {formatNumber(points)} <span className="text-sm font-bold text-amber-200">VP</span>
+                  {formatNumber(points, 1)} <span className="text-sm font-bold text-amber-200">VP</span>
                 </div>
               </div>
 
               <div className="bg-indigo-950/60 rounded-xl p-3 text-xs space-y-1.5 border border-indigo-500/25">
                 <div className="flex justify-between items-center">
-                  <span className="text-slate-300">基礎CPS（連続日数 × 学習済単語）</span>
+                  <span className="text-slate-300">施設基礎 CPS（計 {totalFacilitiesCount} 基）</span>
                   <span className="font-bold text-white">
-                    {streakDays}日 × {totalMasteredWords}語 = {baseCps.toLocaleString()} /秒
+                    {formatNumber(baseFacilityCps, 1)} /秒
                   </span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-slate-300">宇宙施設倍率（計 {totalFacilitiesCount} 基）</span>
-                  <span className="font-bold text-cyan-300">× {autoMultiplier.toFixed(1)}</span>
+                  <span className="text-slate-300">
+                    語彙倍率（{totalMasteredWords}語 ×0.1 ＋ {streakDays}日 ×0.05）
+                  </span>
+                  <span className="font-bold text-cyan-300">× {vocabMultiplier.toFixed(2)}</span>
                 </div>
                 <div className="border-t border-indigo-500/25 pt-1.5 flex justify-between items-center text-sm">
-                  <span className="font-bold text-indigo-200">合計自動加算 (CPS)</span>
-                  <span className="font-black text-emerald-400">+{formatNumber(effectiveCps)} VP / 秒</span>
+                  <span className="font-bold text-indigo-200">合計自動生産 (CPS)</span>
+                  <span className="font-black text-emerald-400">+{formatNumber(effectiveCps, 1)} VP / 秒</span>
                 </div>
               </div>
 
-              {baseCps === 0 && (
+              {baseFacilityCps === 0 && (
                 <p className="text-[11px] text-amber-300/90 text-center">
-                  ※ 連続学習日数と学習済単語数が1以上になると自動でVPが増えます！
+                  ※ 惑星をタップして 15 VP 貯め、「新型トランシーバー」を導入すると自動開発が始まります！
                 </p>
               )}
             </div>
 
             {/* Main Planet Clicker Target */}
-            <div className="flex flex-col items-center py-2">
+            <div className="flex flex-col items-center py-1">
               <button
                 type="button"
                 onClick={handlePlanetTap}
@@ -803,9 +866,9 @@
                   isPressed ? 'scale-95' : 'animate-pulse-slow hover:scale-105'
                 }`}
               >
-                <span className="text-4xl mb-1 drop-shadow">🪐</span>
-                <span className="text-xs font-extrabold tracking-widest text-cyan-100">TAP</span>
-                <span className="text-[11px] font-bold text-amber-200">+{formatNumber(clickPower)} VP</span>
+                <span className="text-4xl mb-0.5 drop-shadow">🪐</span>
+                <span className="text-[10px] font-bold tracking-wider text-cyan-100">Vocab-54</span>
+                <span className="text-[11px] font-extrabold text-amber-200 mt-0.5">+{formatNumber(clickPower, 1)} VP</span>
 
                 {popups.map(p => (
                   <span
@@ -813,24 +876,43 @@
                     style={{ left: p.x, top: p.y }}
                     className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 font-black text-amber-300 drop-shadow text-sm animate-float-up"
                   >
-                    +{formatNumber(p.val)}
+                    +{formatNumber(p.val, 1)}
                   </span>
                 ))}
               </button>
-              <span className="text-[11px] text-indigo-200/80 mt-2.5 flex items-center space-x-1">
-                <IconCloud />
-                <span>
-                  {isLoggedIn
-                    ? 'VPと宇宙施設数はクラウドに同期保存されます'
-                    : 'ログインするとVPと施設数がクラウドに保存されます'}
-                </span>
-              </span>
+
+              {/* Cloud Sync Bar (1時間に1回 または 手動同期) */}
+              <div className="mt-3 w-full bg-slate-950/60 border border-indigo-500/25 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                <div className="text-indigo-200/90 leading-tight">
+                  <div className="flex items-center space-x-1 font-semibold">
+                    <IconCloud />
+                    <span>{isLoggedIn ? 'クラウド同期（1時間毎 / 手動）' : '未ログイン（ローカル保存中）'}</span>
+                  </div>
+                  {isLoggedIn && (
+                    <span className="text-[10px] text-slate-400">
+                      最終同期: {formatTimeHM(lastSyncedAt)} {hasUnsyncedCosmos ? '・未同期の変更あり' : '・同期済み'}
+                    </span>
+                  )}
+                </div>
+
+                {isLoggedIn && (
+                  <button
+                    type="button"
+                    onClick={onManualSync}
+                    disabled={isSyncing}
+                    className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-700 text-white font-bold text-[11px] flex items-center space-x-1 shrink-0 transition"
+                  >
+                    <IconRefresh />
+                    <span>{isSyncing ? '同期中...' : '今すぐ同期'}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Cosmic Facilities Shop */}
+            {/* Cosmic Facilities Shop (全10施設) */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold text-indigo-200">宇宙施設建造（施設数はクラウド保存）</h4>
+                <h4 className="text-xs font-bold text-indigo-200">惑星開発施設（基礎CPSアップグレード）</h4>
                 <span className="text-[11px] text-slate-300">総施設数: {totalFacilitiesCount} 基</span>
               </div>
 
@@ -844,12 +926,15 @@
                     key={fac.id}
                     className="p-3 rounded-2xl border border-indigo-500/25 bg-slate-950/65 flex items-center justify-between gap-3"
                   >
-                    <div className="min-w-0">
-                      <div className="font-bold text-sm text-white flex items-center space-x-1.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-sm text-white flex items-center space-x-1.5 flex-wrap gap-y-1">
                         <span>{fac.icon}</span>
-                        <span className="truncate">{fac.name}</span>
-                        <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-indigo-500/25 text-indigo-200 border border-indigo-400/30 shrink-0">
+                        <span>{fac.name}</span>
+                        <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-indigo-500/25 text-indigo-200 border border-indigo-400/30">
                           {count} 基
+                        </span>
+                        <span className="text-[11px] font-bold text-emerald-400">
+                          cps+{formatNumber(fac.baseCps, 1)}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-300/80 mt-0.5">{fac.desc}</p>
@@ -858,7 +943,7 @@
                       type="button"
                       onClick={() => onBuyFacility(fac)}
                       disabled={!canAfford}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 transition ${
+                      className={`px-3 py-2 rounded-xl text-xs font-bold shrink-0 transition ${
                         canAfford
                           ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30'
                           : 'bg-slate-800 text-slate-500 cursor-not-allowed'
@@ -877,7 +962,6 @@
 
     // --- MAIN APP COMPONENT ---
     function App() {
-      // Load Decks from LocalStorage or fallback
       const [decks, setDecks] = useState(() => {
         const saved = localStorage.getItem('VOCAB_FLASHCARDS_DECKS_V1');
         const parsed = saved ? JSON.parse(saved) : DEFAULT_DECKS;
@@ -888,7 +972,6 @@
         return normalized;
       });
 
-      // Load Streak from LocalStorage
       const [streak, setStreak] = useState(() => {
         const savedStreak = localStorage.getItem('VOCAB_STREAK_V1');
         if (savedStreak) {
@@ -904,24 +987,26 @@
         return inferred;
       });
 
-      // Load Cosmos Clicker State (VP & Facilities) from LocalStorage
       const [cosmosState, setCosmosState] = useState(() => {
-        const saved = localStorage.getItem('VOCAB_COSMOS_V1') || localStorage.getItem('VOCAB_CLICKER_V1');
+        const saved = localStorage.getItem('VOCAB_COSMOS_V2') || localStorage.getItem('VOCAB_COSMOS_V1');
         if (saved) {
           try {
             const norm = normalizeCosmosState(JSON.parse(saved));
-            localStorage.setItem('VOCAB_COSMOS_V1', JSON.stringify(norm));
+            localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(norm));
             return norm;
           } catch (e) {}
         }
-        return normalizeCosmosState(DEFAULT_COSMOS_STATE);
+        return normalizeCosmosState(null);
       });
 
       const [clickerOpen, setClickerOpen] = useState(false);
 
-      // Firebase Auth States
+      // Firebase Auth & Sync States
       const [user, setUser] = useState(null);
       const [authModalOpen, setAuthModalOpen] = useState(false);
+      const [isSyncing, setIsSyncing] = useState(false);
+      const [lastSyncedAt, setLastSyncedAt] = useState(null);
+      const [hasUnsyncedChanges, setHasUnsyncedChanges] = useState(false);
 
       const isCloudReadyRef = useRef(false);
       const latestDecksRef = useRef(decks);
@@ -930,17 +1015,18 @@
       latestStreakRef.current = streak;
       const latestCosmosRef = useRef(cosmosState);
       latestCosmosRef.current = cosmosState;
+
+      const dirtyDeckIdsRef = useRef(new Set());
+      const deletedDeckIdsRef = useRef(new Set());
+      const streakDirtyRef = useRef(false);
       const cosmosDirtyRef = useRef(false);
 
-      // View state: 'deck-list', 'card-manage', 'study'
       const [currentView, setCurrentView] = useState('deck-list');
       const [activeDeckId, setActiveDeckId] = useState(null);
 
-      // Study configurations
       const [studyFilter, setStudyFilter] = useState('unmastered');
       const [studyMode, setStudyMode] = useState('word-to-meaning');
 
-      // Modals
       const [deckModalOpen, setDeckModalOpen] = useState(false);
       const [editingDeck, setEditingDeck] = useState(null);
       const [studySetupModalDeck, setStudySetupModalDeck] = useState(null);
@@ -953,61 +1039,111 @@
         }, 0);
       }, [decks]);
 
-      // 基礎 CPS = 連続学習日数 × 学習済単語総数
-      const baseCps = streak.current * totalMasteredWords;
-      const effectiveCps = baseCps * getCosmosAutoMultiplier(cosmosState.facilities);
+      // 基礎 CPS（施設の定数合計） & 語彙・継続倍率 & 合計 CPS
+      const baseFacilityCps = useMemo(() => getBaseFacilityCps(cosmosState.facilities), [cosmosState.facilities]);
+      const vocabMultiplier = useMemo(() => getVocabMultiplier(totalMasteredWords, streak.current), [totalMasteredWords, streak.current]);
+      const effectiveCps = baseFacilityCps * vocabMultiplier;
 
-      // VPと施設数をクラウド（users/{uid}/meta/cosmos）へ保存する関数
-      const syncCosmosToCloudNow = async (targetCosmos = latestCosmosRef.current) => {
+      const updateDirtyIndicator = () => {
+        const dirty =
+          dirtyDeckIdsRef.current.size > 0 ||
+          deletedDeckIdsRef.current.size > 0 ||
+          streakDirtyRef.current ||
+          cosmosDirtyRef.current;
+        setHasUnsyncedChanges(dirty);
+      };
+
+      // 手動・1時間毎の統合クラウド同期処理
+      const performCloudSync = async ({ forceAll = false, silent = false } = {}) => {
         if (!user || !isCloudReadyRef.current || !window.FirebaseBridge) return;
+        if (isSyncing) return;
+
+        const hasWork =
+          forceAll ||
+          dirtyDeckIdsRef.current.size > 0 ||
+          deletedDeckIdsRef.current.size > 0 ||
+          streakDirtyRef.current ||
+          cosmosDirtyRef.current;
+
+        if (!hasWork) {
+          if (!silent) {
+            setLastSyncedAt(Date.now());
+          }
+          return;
+        }
+
+        setIsSyncing(true);
         try {
-          cosmosDirtyRef.current = false;
-          await window.FirebaseBridge.saveCosmosToCloud(user.uid, targetCosmos);
+          const fb = window.FirebaseBridge;
+
+          if (forceAll) {
+            await fb.saveAllDecksToCloud(user.uid, latestDecksRef.current);
+            dirtyDeckIdsRef.current.clear();
+          } else if (dirtyDeckIdsRef.current.size > 0) {
+            const targetIds = new Set(dirtyDeckIdsRef.current);
+            const decksToSave = latestDecksRef.current.filter(d => targetIds.has(d.id));
+            if (decksToSave.length > 0) {
+              await fb.saveAllDecksToCloud(user.uid, decksToSave);
+            }
+            targetIds.forEach(id => dirtyDeckIdsRef.current.delete(id));
+          }
+
+          if (deletedDeckIdsRef.current.size > 0) {
+            const delIds = Array.from(deletedDeckIdsRef.current);
+            await fb.deleteAllDecksFromCloud(user.uid, delIds);
+            delIds.forEach(id => deletedDeckIdsRef.current.delete(id));
+          }
+
+          if (forceAll || streakDirtyRef.current) {
+            await fb.saveStreakToCloud(user.uid, latestStreakRef.current);
+            streakDirtyRef.current = false;
+          }
+
+          if (forceAll || cosmosDirtyRef.current) {
+            await fb.saveCosmosToCloud(user.uid, latestCosmosRef.current);
+            cosmosDirtyRef.current = false;
+          }
+
+          setLastSyncedAt(Date.now());
+          updateDirtyIndicator();
         } catch (err) {
-          console.error('語彙宇宙同期エラー:', err);
+          console.error('クラウド同期エラー:', err);
+          if (!silent) {
+            alert('クラウド同期に失敗しました。通信環境を確認してください。');
+          }
+        } finally {
+          setIsSyncing(false);
         }
       };
 
-      // クリッカーの毎秒自動加算タイマー（ローカルは毎秒更新、クラウドは変化があれば15秒ごとに節約同期）
+      // クリッカーの自動加算タイマー（0.25秒刻みで滑らかに加算、ローカルストレージ保存）
       useEffect(() => {
         if (effectiveCps <= 0) return;
         const interval = setInterval(() => {
           setCosmosState(prev => {
             const next = {
               ...prev,
-              points: (prev.points || 0) + effectiveCps
+              points: (prev.points || 0) + (effectiveCps * 0.25)
             };
             latestCosmosRef.current = next;
             cosmosDirtyRef.current = true;
-            localStorage.setItem('VOCAB_COSMOS_V1', JSON.stringify(next));
+            localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(next));
             return next;
           });
-        }, 1000);
+        }, 250);
         return () => clearInterval(interval);
       }, [effectiveCps]);
 
-      // 定期＆離脱時のクラウド保存（VPと施設数）
+      // 1時間に1回の定期クラウド同期タイマー
       useEffect(() => {
-        const cloudSyncTimer = setInterval(() => {
-          if (cosmosDirtyRef.current) {
-            syncCosmosToCloudNow(latestCosmosRef.current);
-          }
-        }, 15000);
+        if (!user) return;
+        const hourlyTimer = setInterval(() => {
+          performCloudSync({ silent: true });
+        }, CLOUD_SYNC_INTERVAL_MS);
 
-        const handleBeforeUnload = () => {
-          if (cosmosDirtyRef.current && user && isCloudReadyRef.current && window.FirebaseBridge) {
-            window.FirebaseBridge.saveCosmosToCloud(user.uid, latestCosmosRef.current);
-          }
-        };
-
-        window.addEventListener('beforeunload', handleBeforeUnload);
-        return () => {
-          clearInterval(cloudSyncTimer);
-          window.removeEventListener('beforeunload', handleBeforeUnload);
-        };
+        return () => clearInterval(hourlyTimer);
       }, [user]);
 
-      // 手動タップ時：VP加算
       const handleManualClickCosmos = (gainVp) => {
         setCosmosState(prev => {
           const next = {
@@ -1016,12 +1152,12 @@
           };
           latestCosmosRef.current = next;
           cosmosDirtyRef.current = true;
-          localStorage.setItem('VOCAB_COSMOS_V1', JSON.stringify(next));
+          localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(next));
           return next;
         });
+        updateDirtyIndicator();
       };
 
-      // 宇宙施設建造時：VP消費＋施設数+1し、即座にクラウド保存
       const handleBuyCosmosFacility = (facility) => {
         const currentCount = (latestCosmosRef.current.facilities || {})[facility.id] || 0;
         const cost = getFacilityCost(facility, currentCount);
@@ -1036,26 +1172,20 @@
         };
         setCosmosState(next);
         latestCosmosRef.current = next;
-        localStorage.setItem('VOCAB_COSMOS_V1', JSON.stringify(next));
-        syncCosmosToCloudNow(next);
+        cosmosDirtyRef.current = true;
+        localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(next));
+        updateDirtyIndicator();
       };
 
-      // ストリーク更新＆保存ヘルパー
-      const applyAndSyncStreak = async (nextStreak) => {
+      const applyLocalStreak = (nextStreak) => {
         const normalized = normalizeStreakState(nextStreak);
         setStreak(normalized);
         latestStreakRef.current = normalized;
+        streakDirtyRef.current = true;
         localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(normalized));
-        if (user && isCloudReadyRef.current && window.FirebaseBridge) {
-          try {
-            await window.FirebaseBridge.saveStreakToCloud(user.uid, normalized);
-          } catch (err) {
-            console.error('ストリーク同期エラー:', err);
-          }
-        }
+        updateDirtyIndicator();
       };
 
-      // ローカル状態と localStorage を更新する共通ヘルパー
       const applyLocalDecks = (nextDecks) => {
         const normalizedDecks = normalizeDecksReviewState(nextDecks);
         setDecks(normalizedDecks);
@@ -1064,17 +1194,7 @@
         return normalizedDecks;
       };
 
-      // 変更があった1デッキのみクラウドへ同期
-      const syncSingleDeckToCloud = async (targetDeck) => {
-        if (!targetDeck || !user || !isCloudReadyRef.current || !window.FirebaseBridge) return;
-        try {
-          await window.FirebaseBridge.saveDeckToCloud(user.uid, targetDeck);
-        } catch (err) {
-          console.error('クラウド保存エラー:', err);
-        }
-      };
-
-      // Firebase 認証状態の監視と初回クラウド読み込み
+      // Firebase 認証状態の監視とログイン直後の初回読み込み
       useEffect(() => {
         let unsubscribe = null;
 
@@ -1088,6 +1208,7 @@
 
             if (currentUser) {
               setAuthModalOpen(false);
+              setIsSyncing(true);
               try {
                 const [cloudDecks, cloudStreak, cloudCosmos] = await Promise.all([
                   fb.loadDecksFromCloud(currentUser.uid),
@@ -1102,7 +1223,6 @@
                   await fb.saveAllDecksToCloud(currentUser.uid, latestDecksRef.current);
                 }
 
-                // ストリーク同期
                 if (cloudStreak) {
                   const normCloud = normalizeStreakState(cloudStreak);
                   const localCur = latestStreakRef.current;
@@ -1114,7 +1234,6 @@
                   setStreak(merged);
                   latestStreakRef.current = merged;
                   localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(merged));
-                  await fb.saveStreakToCloud(currentUser.uid, merged);
                 } else {
                   const inferred = latestStreakRef.current.lastStudyDate
                     ? latestStreakRef.current
@@ -1125,30 +1244,38 @@
                   await fb.saveStreakToCloud(currentUser.uid, inferred);
                 }
 
-                // VPと施設数の同期
                 if (cloudCosmos) {
                   const normCloudCosmos = normalizeCosmosState(cloudCosmos);
                   const localCosmos = latestCosmosRef.current;
+                  const mergedFacilities = createEmptyFacilities();
+                  COSMIC_FACILITIES.forEach(item => {
+                    mergedFacilities[item.id] = Math.max(
+                      normCloudCosmos.facilities[item.id] || 0,
+                      localCosmos.facilities[item.id] || 0
+                    );
+                  });
                   const mergedCosmos = {
                     points: Math.max(normCloudCosmos.points, localCosmos.points),
-                    facilities: {
-                      probe: Math.max(normCloudCosmos.facilities.probe, localCosmos.facilities.probe),
-                      station: Math.max(normCloudCosmos.facilities.station, localCosmos.facilities.station),
-                      nebula: Math.max(normCloudCosmos.facilities.nebula, localCosmos.facilities.nebula),
-                      singularity: Math.max(normCloudCosmos.facilities.singularity, localCosmos.facilities.singularity)
-                    }
+                    facilities: mergedFacilities
                   };
                   setCosmosState(mergedCosmos);
                   latestCosmosRef.current = mergedCosmos;
-                  localStorage.setItem('VOCAB_COSMOS_V1', JSON.stringify(mergedCosmos));
-                  await fb.saveCosmosToCloud(currentUser.uid, mergedCosmos);
+                  localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(mergedCosmos));
                 } else {
                   await fb.saveCosmosToCloud(currentUser.uid, latestCosmosRef.current);
                 }
 
+                dirtyDeckIdsRef.current.clear();
+                deletedDeckIdsRef.current.clear();
+                streakDirtyRef.current = false;
+                cosmosDirtyRef.current = false;
+                setHasUnsyncedChanges(false);
+                setLastSyncedAt(Date.now());
                 isCloudReadyRef.current = true;
               } catch (err) {
                 console.error('クラウド読み込みエラー:', err);
+              } finally {
+                setIsSyncing(false);
               }
             }
           });
@@ -1167,20 +1294,26 @@
 
       const handleLogout = async () => {
         if (!window.FirebaseBridge) return;
-        if (confirm('ログアウトしますか？（データはクラウドに保持されます）')) {
-          if (cosmosDirtyRef.current) {
-            await syncCosmosToCloudNow(latestCosmosRef.current);
+        const msg = hasUnsyncedChanges
+          ? '未同期の変更があります。ログアウト前に今すぐクラウド同期しますか？\n（「OK」で同期してログアウト、「キャンセル」で同期せずログアウト）'
+          : 'ログアウトしますか？（クラウド上のデータは保持されます）';
+
+        if (hasUnsyncedChanges) {
+          if (confirm(msg)) {
+            await performCloudSync({ silent: false });
           }
           await window.FirebaseBridge.logout();
+        } else {
+          if (confirm(msg)) {
+            await window.FirebaseBridge.logout();
+          }
         }
       };
 
-      // Active Deck Getter
       const activeDeck = useMemo(() => {
         return decks.find(d => d.id === activeDeckId) || null;
       }, [decks, activeDeckId]);
 
-      // Deck Handlers
       const handleSaveDeck = (deckData) => {
         let nextDecks;
         let savedDeckId;
@@ -1197,28 +1330,26 @@
           };
           nextDecks = [newDeck, ...latestDecksRef.current];
         }
-        const normalized = applyLocalDecks(nextDecks);
-        const targetDeck = normalized.find(d => d.id === savedDeckId);
-        syncSingleDeckToCloud(targetDeck);
+        applyLocalDecks(nextDecks);
+        dirtyDeckIdsRef.current.add(savedDeckId);
+        deletedDeckIdsRef.current.delete(savedDeckId);
+        updateDirtyIndicator();
 
         setDeckModalOpen(false);
         setEditingDeck(null);
       };
 
-      const handleDeleteDeck = async (deckId) => {
+      const handleDeleteDeck = (deckId) => {
         if (confirm('このカードセットを削除してもよろしいですか？（含まれる単語も全て削除されます）')) {
           const nextDecks = latestDecksRef.current.filter(d => d.id !== deckId);
           applyLocalDecks(nextDecks);
+          dirtyDeckIdsRef.current.delete(deckId);
+          deletedDeckIdsRef.current.add(deckId);
+          updateDirtyIndicator();
+
           if (activeDeckId === deckId) {
             setActiveDeckId(null);
             setCurrentView('deck-list');
-          }
-          if (user && isCloudReadyRef.current && window.FirebaseBridge) {
-            try {
-              await window.FirebaseBridge.deleteDeckFromCloud(user.uid, deckId);
-            } catch (err) {
-              console.error('クラウド削除エラー:', err);
-            }
           }
         }
       };
@@ -1228,9 +1359,9 @@
         const nextDecks = latestDecksRef.current.map(d =>
           d.id === activeDeckId ? { ...d, cards: updatedCards } : d
         );
-        const normalized = applyLocalDecks(nextDecks);
-        const targetDeck = normalized.find(d => d.id === activeDeckId);
-        syncSingleDeckToCloud(targetDeck);
+        applyLocalDecks(nextDecks);
+        dirtyDeckIdsRef.current.add(activeDeckId);
+        updateDirtyIndicator();
 
         setCurrentView('deck-list');
         setActiveDeckId(null);
@@ -1242,9 +1373,10 @@
           d.id === activeDeckId ? { ...d, cards: updatedCards } : d
         );
         const normalized = applyLocalDecks(nextDecks);
-        const updatedDeck = normalized.find(d => d.id === activeDeckId);
-        syncSingleDeckToCloud(updatedDeck);
+        dirtyDeckIdsRef.current.add(activeDeckId);
+        updateDirtyIndicator();
 
+        const updatedDeck = normalized.find(d => d.id === activeDeckId);
         if (updatedDeck) {
           setStudySetupModalDeck(updatedDeck);
         }
@@ -1255,12 +1387,11 @@
         const nextDecks = latestDecksRef.current.map(d =>
           d.id === activeDeckId ? { ...d, cards: updatedCards } : d
         );
-        const normalized = applyLocalDecks(nextDecks);
-        const targetDeck = normalized.find(d => d.id === activeDeckId);
-        syncSingleDeckToCloud(targetDeck);
+        applyLocalDecks(nextDecks);
+        dirtyDeckIdsRef.current.add(activeDeckId);
 
         const nextStreak = advanceStreakOnStudy(latestStreakRef.current);
-        applyAndSyncStreak(nextStreak);
+        applyLocalStreak(nextStreak);
       };
 
       const handleStartStudyWithConfig = (filter, mode) => {
@@ -1273,7 +1404,6 @@
         setCurrentView('study');
       };
 
-      // Export Data as JSON
       const handleExportData = () => {
         const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(decks, null, 2));
         const downloadAnchor = document.createElement('a');
@@ -1284,12 +1414,11 @@
         downloadAnchor.remove();
       };
 
-      // Import Data from JSON
       const handleImportData = (event) => {
         const file = event.target.files[0];
         if (!file) return;
         const reader = new FileReader();
-        reader.onload = async (e) => {
+        reader.onload = (e) => {
           try {
             let imported = JSON.parse(e.target.result);
             if (!Array.isArray(imported)) {
@@ -1340,7 +1469,7 @@
             };
 
             const importedDeckMap = new Map(sanitizedImport.map(d => [d.id, d]));
-            const affectedDeckIds = new Set(sanitizedImport.map(d => d.id));
+            const affectedDeckIds = sanitizedImport.map(d => d.id);
 
             const updatedDecks = latestDecksRef.current.map(prevDeck => {
               if (importedDeckMap.has(prevDeck.id)) {
@@ -1356,14 +1485,15 @@
             });
 
             const nextDecks = [...updatedDecks, ...Array.from(importedDeckMap.values())];
-            const normalized = applyLocalDecks(nextDecks);
+            applyLocalDecks(nextDecks);
 
-            if (user && isCloudReadyRef.current && window.FirebaseBridge) {
-              const decksToSync = normalized.filter(d => affectedDeckIds.has(d.id));
-              await window.FirebaseBridge.saveAllDecksToCloud(user.uid, decksToSync);
-            }
+            affectedDeckIds.forEach(id => {
+              dirtyDeckIdsRef.current.add(id);
+              deletedDeckIdsRef.current.delete(id);
+            });
+            updateDirtyIndicator();
 
-            alert('データを正常に読み込み・統合しました！');
+            alert('データを正常に読み込み・統合しました！（クラウド反映は1時間毎または右上の「手動同期」で行えます）');
           } catch (err) {
             console.error(err);
             alert('JSONファイルのパースに失敗しました。');
@@ -1373,21 +1503,15 @@
         event.target.value = '';
       };
 
-      // Reset Sample Data
-      const handleResetData = async () => {
+      const handleResetData = () => {
         if (confirm('全てのデッキを初期状態にリセットしますか？現在の追加データは上書きされます。')) {
           const prevIds = latestDecksRef.current.map(d => d.id);
-          const normalized = applyLocalDecks(DEFAULT_DECKS);
-          if (user && isCloudReadyRef.current && window.FirebaseBridge) {
-            try {
-              await window.FirebaseBridge.deleteAllDecksFromCloud(user.uid, prevIds);
-              if (normalized.length > 0) {
-                await window.FirebaseBridge.saveAllDecksToCloud(user.uid, normalized);
-              }
-            } catch (err) {
-              console.error('クラウドリセットエラー:', err);
-            }
-          }
+          applyLocalDecks(DEFAULT_DECKS);
+          prevIds.forEach(id => {
+            dirtyDeckIdsRef.current.delete(id);
+            deletedDeckIdsRef.current.add(id);
+          });
+          updateDirtyIndicator();
         }
       };
 
@@ -1416,13 +1540,13 @@
                 <button
                   onClick={() => setClickerOpen(true)}
                   className="px-2.5 py-1.5 text-xs font-bold text-indigo-100 bg-slate-900 hover:bg-indigo-950 border border-indigo-500/40 rounded-lg transition-colors flex items-center space-x-1.5 shadow-sm"
-                  title="ミニゲーム「語彙宇宙」を開く"
+                  title="語彙宇宙：言語惑星『Vocab-54』の開発"
                 >
                   <span>🪐</span>
                   <span className="hidden md:inline text-indigo-200">語彙宇宙</span>
-                  <span className="text-amber-300">{formatNumber(cosmosState.points || 0)} VP</span>
+                  <span className="text-amber-300">{formatNumber(cosmosState.points || 0, 1)} VP</span>
                   <span className="hidden lg:inline text-[10px] text-cyan-300 font-semibold">
-                    (+{formatNumber(effectiveCps)}/s)
+                    (+{formatNumber(effectiveCps, 1)}/s)
                   </span>
                 </button>
 
@@ -1442,15 +1566,33 @@
 
                 <div className="h-5 w-px bg-slate-200 mx-0.5" />
 
-                {/* Cloud Login / Logout */}
+                {/* Manual Sync & Cloud Login / Logout */}
                 {user ? (
-                  <button
-                    onClick={handleLogout}
-                    className="px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition"
-                    title="ログアウト"
-                  >
-                    ログアウト
-                  </button>
+                  <div className="flex items-center space-x-1.5">
+                    <button
+                      onClick={() => performCloudSync({ forceAll: true, silent: false })}
+                      disabled={isSyncing}
+                      className={`px-2.5 py-1.5 text-xs font-bold rounded-lg transition flex items-center space-x-1 shadow-sm ${
+                        hasUnsyncedChanges
+                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                      }`}
+                      title={`クラウド手動同期（自動同期は1時間毎 / 最終同期: ${formatTimeHM(lastSyncedAt)}）`}
+                    >
+                      <IconCloud />
+                      <span>{isSyncing ? '同期中...' : '手動同期'}</span>
+                      {hasUnsyncedChanges && !isSyncing && (
+                        <span className="w-2 h-2 rounded-full bg-amber-300" title="未同期データあり" />
+                      )}
+                    </button>
+                    <button
+                      onClick={handleLogout}
+                      className="px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition"
+                      title="ログアウト"
+                    >
+                      ログアウト
+                    </button>
+                  </div>
                 ) : (
                   <button
                     onClick={() => setAuthModalOpen(true)}
@@ -1472,7 +1614,8 @@
                 streak={streak}
                 studiedToday={studiedToday}
                 totalMasteredWords={totalMasteredWords}
-                baseCps={baseCps}
+                baseFacilityCps={baseFacilityCps}
+                vocabMultiplier={vocabMultiplier}
                 effectiveCps={effectiveCps}
                 points={cosmosState.points || 0}
                 totalFacilitiesCount={totalFacilitiesCount}
@@ -1516,14 +1659,17 @@
             <CosmicClickerModal
               streakDays={streak.current}
               totalMasteredWords={totalMasteredWords}
-              baseCps={baseCps}
+              baseFacilityCps={baseFacilityCps}
+              vocabMultiplier={vocabMultiplier}
+              effectiveCps={effectiveCps}
               cosmosState={cosmosState}
               isLoggedIn={Boolean(user)}
+              isSyncing={isSyncing}
+              lastSyncedAt={lastSyncedAt}
+              hasUnsyncedCosmos={cosmosDirtyRef.current}
               onManualClick={handleManualClickCosmos}
               onBuyFacility={handleBuyCosmosFacility}
-              onSaveNow={() => {
-                if (cosmosDirtyRef.current) syncCosmosToCloudNow(latestCosmosRef.current);
-              }}
+              onManualSync={() => performCloudSync({ forceAll: true, silent: false })}
               onClose={() => setClickerOpen(false)}
             />
           )}
@@ -1561,7 +1707,7 @@
       );
     }
 
-    // --- MODAL: EMAIL AUTH (LOGIN / REGISTER / RESET PASSWORD) ---
+    // --- MODAL: EMAIL AUTH ---
     function AuthModal({ onClose }) {
       const [mode, setMode] = useState('login');
       const [email, setEmail] = useState('');
@@ -1709,7 +1855,7 @@
             </form>
 
             <p className="text-[11px] text-slate-400 text-center">
-              同じアカウントでログインすると、単語帳・連続日数・語彙宇宙のVPと施設数が同期されます。
+              クラウド同期は1時間に1回の自動同期、または「手動同期」ボタンで行われます。
             </p>
           </div>
         </div>
@@ -1722,7 +1868,8 @@
       streak,
       studiedToday,
       totalMasteredWords,
-      baseCps,
+      baseFacilityCps,
+      vocabMultiplier,
       effectiveCps,
       points,
       totalFacilitiesCount,
@@ -1757,7 +1904,7 @@
               </div>
             </div>
 
-            {/* 学習済単語の総数 */}
+            {/* 学習済単語の総数（語彙宇宙の倍率の要） */}
             <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex items-center justify-between">
               <div>
                 <span className="text-xs font-bold text-slate-500 block">学習済単語の総数</span>
@@ -1765,14 +1912,16 @@
                   <span className="text-2xl font-black text-emerald-600">{totalMasteredWords.toLocaleString()}</span>
                   <span className="text-xs font-bold text-slate-500">単語</span>
                 </div>
-                <span className="text-[11px] text-slate-400">全デッキの習得済み合計</span>
+                <span className="text-[11px] text-slate-400">
+                  語彙宇宙の生産倍率: <strong className="text-indigo-600">×{vocabMultiplier.toFixed(2)}</strong>
+                </span>
               </div>
               <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl">
                 📚
               </div>
             </div>
 
-            {/* ミニゲーム「語彙宇宙」入口（ここだけ宇宙モチーフ） */}
+            {/* ミニゲーム「語彙宇宙：言語惑星『Vocab-54』の開発」入口 */}
             <button
               type="button"
               onClick={onOpenClicker}
@@ -1780,14 +1929,14 @@
             >
               <div>
                 <span className="text-xs font-bold text-cyan-200 block">
-                  語彙宇宙（施設 {totalFacilitiesCount}基 ▶）
+                  語彙宇宙｜Vocab-54（施設 {totalFacilitiesCount}基 ▶）
                 </span>
                 <div className="flex items-baseline space-x-1.5 mt-0.5">
-                  <span className="text-2xl font-black text-amber-300">{formatNumber(points)}</span>
+                  <span className="text-2xl font-black text-amber-300">{formatNumber(points, 1)}</span>
                   <span className="text-xs font-bold text-indigo-200">VP</span>
                 </div>
                 <span className="text-[11px] text-indigo-200">
-                  自動: +{formatNumber(effectiveCps)}/秒（基礎 {streak.current}×{totalMasteredWords}={baseCps}）
+                  +{formatNumber(effectiveCps, 1)}/秒（基礎 {formatNumber(baseFacilityCps, 1)} × {vocabMultiplier.toFixed(2)}倍）
                 </span>
               </div>
               <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-2xl shrink-0">
