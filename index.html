@@ -47,32 +47,6 @@
     .rotate-y-180 {
       transform: rotateY(180deg);
     }
-    /* Cosmic Starfield Background (Mini-game Only) */
-    .cosmic-panel {
-      background-color: #090d24;
-      background-image:
-        radial-gradient(1px 1px at 20px 30px, rgba(255,255,255,0.85), rgba(0,0,0,0)),
-        radial-gradient(1.5px 1.5px at 90px 140px, rgba(165,180,252,0.85), rgba(0,0,0,0)),
-        radial-gradient(1px 1px at 170px 70px, rgba(255,255,255,0.7), rgba(0,0,0,0)),
-        radial-gradient(2px 2px at 260px 210px, rgba(196,181,253,0.75), rgba(0,0,0,0)),
-        radial-gradient(ellipse at top, #17214d 0%, #090d24 75%);
-      background-size: 320px 240px, 320px 240px, 320px 240px, 320px 240px, 100% 100%;
-    }
-    /* Clicker Pop Animation */
-    @keyframes floatUp {
-      0% { opacity: 1; transform: translateY(0) scale(1); }
-      100% { opacity: 0; transform: translateY(-54px) scale(1.25); }
-    }
-    .animate-float-up {
-      animation: floatUp 0.7s ease-out forwards;
-    }
-    @keyframes pulseSlow {
-      0%, 100% { transform: scale(1); }
-      50% { transform: scale(1.04); }
-    }
-    .animate-pulse-slow {
-      animation: pulseSlow 3.5s ease-in-out infinite;
-    }
     /* Scrollbar Styling */
     ::-webkit-scrollbar {
       width: 6px;
@@ -94,7 +68,7 @@
   <div id="root"></div>
 
   <!-- ================================================================= -->
-  <!-- ★ Firebase 初期化スクリプト（デッキ分割 ＋ キー名短縮圧縮 ＋ VP/施設同期対応） -->
+  <!-- ★ Firebase 初期化スクリプト（デッキ分割 ＋ キー名短縮圧縮 ＋ ストリーク/履歴同期対応） -->
   <!-- ================================================================= -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
@@ -225,19 +199,6 @@
       }
     };
 
-    const FACILITY_KEYS = [
-      'transceiver',
-      'detector',
-      'cruiser',
-      'refinery',
-      'stardust',
-      'plant',
-      'squirrel',
-      'satellite',
-      'radioactive',
-      'rocket'
-    ];
-
     // React側（text/babel）から安全に呼び出せるようにブリッジを公開
     window.FirebaseBridge = {
       auth,
@@ -263,56 +224,29 @@
       saveAllDecksToCloud: saveAllDecksInternal,
       deleteAllDecksFromCloud: deleteAllDecksInternal,
 
-      // ストリークデータの保存・読み込み（users/{uid}/meta/stats）
-      saveStreakToCloud: async (uid, streakData) => {
+      // ストリーク＆学習履歴データの保存・読み込み（users/{uid}/meta/stats）
+      saveStatsToCloud: async (uid, streakData, historyData) => {
         const metaRef = doc(db, "users", uid, "meta", "stats");
         await setDoc(metaRef, {
           c: Number(streakData.current || 0),
           b: Number(streakData.best || 0),
-          l: streakData.lastStudyDate || null
+          l: streakData.lastStudyDate || null,
+          h: historyData || {}
         }, { merge: true });
       },
 
-      loadStreakFromCloud: async (uid) => {
+      loadStatsFromCloud: async (uid) => {
         const metaRef = doc(db, "users", uid, "meta", "stats");
         const snap = await getDoc(metaRef);
         if (!snap.exists()) return null;
         const d = snap.data();
         return {
-          current: Number(d.c ?? d.current ?? 0),
-          best: Number(d.b ?? d.best ?? 0),
-          lastStudyDate: (d.l ?? d.lastStudyDate) || null
-        };
-      },
-
-      // ミニゲーム「語彙宇宙」の「VP」と「施設数」だけをクラウドに保存・読み込み（users/{uid}/meta/cosmos）
-      saveCosmosToCloud: async (uid, cosmosData) => {
-        const cosmosRef = doc(db, "users", uid, "meta", "cosmos");
-        const facilities = cosmosData.facilities || {};
-        const packedFacilities = {};
-        for (const key of FACILITY_KEYS) {
-          packedFacilities[key] = Number(facilities[key] || 0);
-        }
-        await setDoc(cosmosRef, {
-          vp: Number(cosmosData.points || 0),
-          f: packedFacilities,
-          u: Date.now()
-        });
-      },
-
-      loadCosmosFromCloud: async (uid) => {
-        const cosmosRef = doc(db, "users", uid, "meta", "cosmos");
-        const snap = await getDoc(cosmosRef);
-        if (!snap.exists()) return null;
-        const d = snap.data();
-        const f = d.f || {};
-        const loadedFacilities = {};
-        for (const key of FACILITY_KEYS) {
-          loadedFacilities[key] = Number(f[key] || 0);
-        }
-        return {
-          points: Number(d.vp ?? 0),
-          facilities: loadedFacilities
+          streak: {
+            current: Number(d.c ?? d.current ?? 0),
+            best: Number(d.b ?? d.best ?? 0),
+            lastStudyDate: (d.l ?? d.lastStudyDate) || null
+          },
+          history: (d.h && typeof d.h === 'object') ? d.h : {}
         };
       },
 
@@ -357,148 +291,6 @@
 
     // クラウド自動同期間隔：1時間（3,600,000ミリ秒）
     const CLOUD_SYNC_INTERVAL_MS = 60 * 60 * 1000;
-
-    // --- COSMIC FACILITIES CONFIG（言語惑星『Vocab-54』の開発：基礎CPS定数アップグレード） ---
-    const COSMIC_FACILITIES = [
-      {
-        id: 'transceiver',
-        icon: '📻',
-        name: '新型トランシーバー',
-        desc: 'より効率的な探索を可能にする',
-        baseCost: 15,
-        baseCps: 0.1
-      },
-      {
-        id: 'detector',
-        icon: '📡',
-        name: '言語発見器',
-        desc: 'より精度の高い言語発見を可能にする',
-        baseCost: 100,
-        baseCps: 1
-      },
-      {
-        id: 'cruiser',
-        icon: '🚙',
-        name: 'ランドクルーザー',
-        desc: '行動範囲が広がる',
-        baseCost: 1100,
-        baseCps: 8
-      },
-      {
-        id: 'refinery',
-        icon: '🏭',
-        name: '言語ガス精錬所',
-        desc: '地殻から言語ガスを取り出し活用する',
-        baseCost: 12000,
-        baseCps: 47
-      },
-      {
-        id: 'stardust',
-        icon: '🌠',
-        name: '言語の星屑',
-        desc: '流星から希少な鉱石を入手する',
-        baseCost: 130000,
-        baseCps: 260
-      },
-      {
-        id: 'plant',
-        icon: '🌱',
-        name: '言語プラント',
-        desc: '丹精込めて言語を栽培する',
-        baseCost: 1400000,
-        baseCps: 1400
-      },
-      {
-        id: 'squirrel',
-        icon: '🐿️',
-        name: '言語リス',
-        desc: '原生生物から言語を抽出する',
-        baseCost: 20000000,
-        baseCps: 7800
-      },
-      {
-        id: 'satellite',
-        icon: '🛰️',
-        name: '図書館型衛星',
-        desc: '空に浮かぶ衛星へとロケットを飛ばす',
-        baseCost: 330000000,
-        baseCps: 44000
-      },
-      {
-        id: 'radioactive',
-        icon: '☢️',
-        name: '放射性単語物質',
-        desc: '危険だが非常に高エネルギーな物質を扱う',
-        baseCost: 5100000000,
-        baseCps: 260000
-      },
-      {
-        id: 'rocket',
-        icon: '🚀',
-        name: '大型言語ロケット',
-        desc: '隣の言語惑星へ大規模な開発に向かう',
-        baseCost: 75000000000,
-        baseCps: 1600000
-      }
-    ];
-
-    const createEmptyFacilities = () => {
-      const obj = {};
-      COSMIC_FACILITIES.forEach(f => { obj[f.id] = 0; });
-      return obj;
-    };
-
-    const normalizeCosmosState = (raw) => {
-      const baseFac = createEmptyFacilities();
-      if (!raw || typeof raw !== 'object') {
-        return { points: 0, facilities: baseFac };
-      }
-      const f = raw.facilities || {};
-      COSMIC_FACILITIES.forEach(item => {
-        baseFac[item.id] = Math.max(0, Number(f[item.id] || 0));
-      });
-      return {
-        points: Math.max(0, Number(raw.points ?? raw.vp ?? 0)),
-        facilities: baseFac
-      };
-    };
-
-    // 施設コスト計算（購入ごとに 1.15倍）
-    const getFacilityCost = (facility, count) => {
-      return Math.ceil(facility.baseCost * Math.pow(1.15, count || 0));
-    };
-
-    // アップグレード施設による基礎 CPS（定数加算の合計）
-    const getBaseFacilityCps = (facilities) => {
-      const f = facilities || {};
-      return COSMIC_FACILITIES.reduce((sum, item) => {
-        return sum + item.baseCps * (f[item.id] || 0);
-      }, 0);
-    };
-
-    // 語彙数＆連続日数による倍率計算（語彙習得が一番大きく影響する設計）
-    // 倍率 = 1 + (学習済単語数 × 0.1) + (連続学習日数 × 0.05)
-    const getVocabMultiplier = (totalMasteredWords, streakDays) => {
-      return 1 + (totalMasteredWords * 0.1) + (streakDays * 0.05);
-    };
-
-    // 大きな数値の読みやすいフォーマット（小数点付きCPSと million / billion 表示対応）
-    const formatNumber = (num, decimals = 0) => {
-      if (!Number.isFinite(num)) return '0';
-      const abs = Math.abs(num);
-      if (abs === 0) return '0';
-      if (abs < 10) {
-        return decimals > 0 ? num.toFixed(decimals) : Math.floor(num).toLocaleString();
-      }
-      if (abs < 1000000) {
-        return decimals > 0 && abs < 100
-          ? num.toFixed(decimals)
-          : Math.floor(num).toLocaleString();
-      }
-      if (abs < 1e9) return (num / 1e6).toFixed(2) + ' million';
-      if (abs < 1e12) return (num / 1e9).toFixed(2) + ' billion';
-      return (num / 1e12).toFixed(2) + ' trillion';
-    };
 
     // 時刻フォーマット (HH:MM)
     const formatTimeHM = (ts) => {
@@ -579,6 +371,22 @@
         best: count,
         lastStudyDate: latest
       };
+    };
+
+    const inferHistoryFromDecks = (deckList) => {
+      const history = {};
+      if (Array.isArray(deckList)) {
+        deckList.forEach(d => {
+          if (Array.isArray(d.cards)) {
+            d.cards.forEach(c => {
+              if (c && c.lastReviewedDate) {
+                history[c.lastReviewedDate] = (history[c.lastReviewedDate] || 0) + 1;
+              }
+            });
+          }
+        });
+      }
+      return history;
     };
 
     const advanceStreakOnStudy = (prevStreak) => {
@@ -750,7 +558,7 @@
     const IconSparkles = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" /></svg>;
     const IconCloud = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" /></svg>;
     const IconMail = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>;
-    const IconRefresh = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>;
+    const IconCalendar = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>;
 
     const speakText = (text, lang = 'en-US') => {
       if (!('speechSynthesis' in window) || !text) return;
@@ -761,199 +569,274 @@
       window.speechSynthesis.speak(utterance);
     };
 
-    // --- COSMIC CLICKER MINI-GAME MODAL（「語彙宇宙：言語惑星『Vocab-54』の開発」） ---
-    function CosmicClickerModal({
-      streakDays,
-      totalMasteredWords,
-      baseFacilityCps,
-      vocabMultiplier,
-      effectiveCps,
-      cosmosState,
-      isLoggedIn,
-      isSyncing,
-      lastSyncedAt,
-      hasUnsyncedCosmos,
-      onManualClick,
-      onBuyFacility,
-      onManualSync,
-      onClose
-    }) {
-      const [popups, setPopups] = useState([]);
-      const [isPressed, setIsPressed] = useState(false);
+    // --- STREAK HEATMAP CALENDAR COMPONENT ---
+    function StreakHeatmap({ studyHistory, weeks = 12, onSelectDate }) {
+      const todayStr = getTodayDateStr();
+      const totalDays = weeks * 7;
 
-      const points = cosmosState.points || 0;
-      const facilities = cosmosState.facilities || {};
+      const gridData = useMemo(() => {
+        const today = new Date();
+        const dayOfWeek = today.getDay(); // 0 (Sun) - 6 (Sat)
+        // 右端列の土曜日まで含めて整列させる
+        const endOffset = 6 - dayOfWeek;
+        const cells = [];
+        for (let i = totalDays - 1 - endOffset; i >= -endOffset; i--) {
+          const dt = new Date(today);
+          dt.setDate(today.getDate() - i);
+          const y = dt.getFullYear();
+          const m = String(dt.getMonth() + 1).padStart(2, '0');
+          const d = String(dt.getDate()).padStart(2, '0');
+          const dateStr = `${y}-${m}-${d}`;
+          const isFuture = dateStr > todayStr;
+          const count = isFuture ? 0 : (studyHistory[dateStr] || 0);
+          cells.push({
+            date: dateStr,
+            count,
+            isFuture,
+            isToday: dateStr === todayStr,
+            monthLabel: dt.getDate() <= 7 && dt.getDay() === 0 ? `${dt.getMonth() + 1}月` : ''
+          });
+        }
+        return cells;
+      }, [studyHistory, weeks, todayStr]);
 
-      // 1タップあたりの獲得VP: 語彙倍率 + 合計CPSの5%
-      const clickPower = Math.max(1, vocabMultiplier + effectiveCps * 0.05);
+      const getLevelClass = (cell) => {
+        if (cell.isFuture) return 'bg-transparent border-transparent';
+        if (cell.count === 0) return 'bg-slate-100 border-slate-200/80 hover:border-slate-400';
+        if (cell.count <= 10) return 'bg-emerald-200 border-emerald-300 hover:border-emerald-500';
+        if (cell.count <= 30) return 'bg-emerald-400 border-emerald-500 hover:border-emerald-700';
+        return 'bg-emerald-600 border-emerald-700 hover:border-emerald-900';
+      };
 
-      const totalFacilitiesCount = Object.values(facilities).reduce((a, b) => a + (b || 0), 0);
+      const weekLabels = ['日', '月', '火', '水', '木', '金', '土'];
 
-      const handlePlanetTap = (e) => {
-        setIsPressed(true);
-        setTimeout(() => setIsPressed(false), 90);
+      return (
+        <div className="space-y-2">
+          <div className="overflow-x-auto pb-1">
+            <div className="inline-flex items-start gap-2">
+              {/* 曜日ラベル */}
+              <div className="grid grid-rows-7 gap-1.5 text-[10px] text-slate-400 font-medium pt-0.5 select-none">
+                {weekLabels.map((w, idx) => (
+                  <div key={w} className="h-3.5 leading-[14px]">
+                    {idx % 2 === 1 ? w : ''}
+                  </div>
+                ))}
+              </div>
 
-        const rect = e.currentTarget.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        const id = Date.now() + Math.random();
+              {/* ヒートマップセル（縦7日 × 横N週） */}
+              <div className="grid grid-rows-7 grid-flow-col gap-1.5">
+                {gridData.map((cell) => (
+                  <button
+                    key={cell.date}
+                    type="button"
+                    disabled={cell.isFuture}
+                    onClick={() => onSelectDate && onSelectDate(cell)}
+                    title={cell.isFuture ? '' : `${cell.date}: ${cell.count}枚学習`}
+                    className={`w-3.5 h-3.5 rounded-[3px] border transition-all ${getLevelClass(cell)} ${
+                      cell.isToday ? 'ring-2 ring-brand-500 ring-offset-1' : ''
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
 
-        setPopups(prev => [...prev.slice(-12), { id, x, y, val: clickPower }]);
-        setTimeout(() => {
-          setPopups(prev => prev.filter(p => p.id !== id));
-        }, 700);
+          {/* 凡例 */}
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <span>直近 {weeks} 週間の学習記録</span>
+            <div className="flex items-center gap-1.5">
+              <span>少</span>
+              <span className="w-3 h-3 rounded-[2px] bg-slate-100 border border-slate-200 inline-block" />
+              <span className="w-3 h-3 rounded-[2px] bg-emerald-200 border border-emerald-300 inline-block" />
+              <span className="w-3 h-3 rounded-[2px] bg-emerald-400 border border-emerald-500 inline-block" />
+              <span className="w-3 h-3 rounded-[2px] bg-emerald-600 border border-emerald-700 inline-block" />
+              <span>多</span>
+            </div>
+          </div>
+        </div>
+      );
+    }
 
-        onManualClick(clickPower);
+    // --- STREAK CALENDAR MODAL（月別カレンダー＋詳細統計） ---
+    function StreakCalendarModal({ streak, studyHistory, totalMasteredWords, onClose }) {
+      const today = new Date();
+      const [viewYear, setViewYear] = useState(today.getFullYear());
+      const [viewMonth, setViewMonth] = useState(today.getMonth()); // 0 - 11
+      const [selectedDayInfo, setSelectedDayInfo] = useState(() => {
+        const t = getTodayDateStr();
+        return { date: t, count: studyHistory[t] || 0 };
+      });
+
+      const todayStr = getTodayDateStr();
+
+      // 月間カレンダー生成
+      const monthCells = useMemo(() => {
+        const firstDay = new Date(viewYear, viewMonth, 1);
+        const startWeekday = firstDay.getDay();
+        const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+        const cells = [];
+
+        for (let i = 0; i < startWeekday; i++) {
+          cells.push(null);
+        }
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dateStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          cells.push({
+            day: d,
+            date: dateStr,
+            count: studyHistory[dateStr] || 0,
+            isToday: dateStr === todayStr
+          });
+        }
+        return cells;
+      }, [viewYear, viewMonth, studyHistory, todayStr]);
+
+      const totalStudyCardsAllTime = useMemo(() => {
+        return Object.values(studyHistory).reduce((sum, v) => sum + (Number(v) || 0), 0);
+      }, [studyHistory]);
+
+      const totalActiveDays = useMemo(() => {
+        return Object.values(studyHistory).filter(v => (Number(v) || 0) > 0).length;
+      }, [studyHistory]);
+
+      const handlePrevMonth = () => {
+        if (viewMonth === 0) {
+          setViewYear(y => y - 1);
+          setViewMonth(11);
+        } else {
+          setViewMonth(m => m - 1);
+        }
+      };
+
+      const handleNextMonth = () => {
+        if (viewMonth === 11) {
+          setViewYear(y => y + 1);
+          setViewMonth(0);
+        } else {
+          setViewMonth(m => m + 1);
+        }
+      };
+
+      const getDayBgClass = (count) => {
+        if (count === 0) return 'bg-slate-50 text-slate-600 border-slate-200/70';
+        if (count <= 10) return 'bg-emerald-100 text-emerald-900 border-emerald-300 font-bold';
+        if (count <= 30) return 'bg-emerald-300 text-emerald-950 border-emerald-400 font-bold';
+        return 'bg-emerald-500 text-white border-emerald-600 font-extrabold';
       };
 
       return (
-        <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="cosmic-panel text-slate-100 rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-indigo-400/35 space-y-5 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 space-y-5 max-h-[90vh] overflow-y-auto">
             {/* Header */}
-            <div className="flex justify-between items-center border-b border-indigo-500/25 pb-3">
-              <div>
-                <h3 className="font-extrabold text-lg text-white flex items-center space-x-1.5">
-                  <span>🪐 語彙宇宙</span>
-                </h3>
-                <p className="text-xs text-cyan-200/90 font-medium">言語惑星『Vocab-54』の開発</p>
+            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+              <div className="flex items-center space-x-2">
+                <span className="text-xl">📅</span>
+                <div>
+                  <h3 className="font-bold text-lg text-slate-800">ストリークカレンダー</h3>
+                  <p className="text-xs text-slate-500">毎日の学習記録と連続達成日数</p>
+                </div>
               </div>
-              <button onClick={onClose} className="p-1.5 text-slate-300 hover:text-white rounded-lg hover:bg-white/10">
+              <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100">
                 <IconX />
               </button>
             </div>
 
-            {/* CPS & VP Status Card */}
-            <div className="bg-slate-950/65 rounded-2xl p-4 border border-indigo-400/30 shadow-inner space-y-3">
-              <div className="text-center">
-                <span className="text-[11px] font-semibold text-indigo-300 uppercase tracking-wider">保有 Vocab ポイント</span>
-                <div className="text-3xl sm:text-4xl font-black text-amber-300 tracking-tight mt-0.5 drop-shadow">
-                  {formatNumber(points, 1)} <span className="text-sm font-bold text-amber-200">VP</span>
+            {/* Summary Metrics */}
+            <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="bg-orange-50/70 border border-orange-200/70 rounded-2xl p-2.5">
+                <div className="text-[11px] font-bold text-orange-600">連続学習</div>
+                <div className="text-lg font-black text-slate-800 mt-0.5">🔥 {streak.current}日</div>
+              </div>
+              <div className="bg-amber-50/70 border border-amber-200/70 rounded-2xl p-2.5">
+                <div className="text-[11px] font-bold text-amber-600">最長記録</div>
+                <div className="text-lg font-black text-slate-800 mt-0.5">🏆 {streak.best}日</div>
+              </div>
+              <div className="bg-emerald-50/70 border border-emerald-200/70 rounded-2xl p-2.5">
+                <div className="text-[11px] font-bold text-emerald-600">累計学習日</div>
+                <div className="text-lg font-black text-slate-800 mt-0.5">{totalActiveDays}日</div>
+              </div>
+              <div className="bg-indigo-50/70 border border-indigo-200/70 rounded-2xl p-2.5">
+                <div className="text-[11px] font-bold text-indigo-600">総演習回数</div>
+                <div className="text-lg font-black text-slate-800 mt-0.5">{totalStudyCardsAllTime.toLocaleString()}枚</div>
+              </div>
+            </div>
+
+            {/* Month Switcher */}
+            <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/80 space-y-3">
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={handlePrevMonth}
+                  className="px-3 py-1.5 text-xs font-bold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl transition"
+                >
+                  ◀ 前月
+                </button>
+                <div className="font-extrabold text-base text-slate-800">
+                  {viewYear}年 {viewMonth + 1}月
                 </div>
+                <button
+                  type="button"
+                  onClick={handleNextMonth}
+                  className="px-3 py-1.5 text-xs font-bold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl transition"
+                >
+                  次月 ▶
+                </button>
               </div>
 
-              <div className="bg-indigo-950/60 rounded-xl p-3 text-xs space-y-1.5 border border-indigo-500/25">
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-300">施設基礎 CPS（計 {totalFacilitiesCount} 基）</span>
-                  <span className="font-bold text-white">
-                    {formatNumber(baseFacilityCps, 1)} /秒
-                  </span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-300">
-                    語彙倍率（{totalMasteredWords}語 ×0.1 ＋ {streakDays}日 ×0.05）
-                  </span>
-                  <span className="font-bold text-cyan-300">× {vocabMultiplier.toFixed(2)}</span>
-                </div>
-                <div className="border-t border-indigo-500/25 pt-1.5 flex justify-between items-center text-sm">
-                  <span className="font-bold text-indigo-200">合計自動生産 (CPS)</span>
-                  <span className="font-black text-emerald-400">+{formatNumber(effectiveCps, 1)} VP / 秒</span>
-                </div>
+              {/* Weekday Header */}
+              <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-slate-400">
+                <div className="text-rose-400">日</div>
+                <div>月</div>
+                <div>火</div>
+                <div>水</div>
+                <div>木</div>
+                <div>金</div>
+                <div className="text-sky-400">土</div>
               </div>
 
-              {baseFacilityCps === 0 && (
-                <p className="text-[11px] text-amber-300/90 text-center">
-                  ※ 惑星をタップして 15 VP 貯め、「新型トランシーバー」を導入すると自動開発が始まります！
-                </p>
+              {/* Days Grid */}
+              <div className="grid grid-cols-7 gap-1.5">
+                {monthCells.map((cell, idx) => {
+                  if (!cell) {
+                    return <div key={`empty_${idx}`} className="h-11" />;
+                  }
+                  const isSelected = selectedDayInfo && selectedDayInfo.date === cell.date;
+                  return (
+                    <button
+                      key={cell.date}
+                      type="button"
+                      onClick={() => setSelectedDayInfo(cell)}
+                      className={`h-11 rounded-xl border flex flex-col items-center justify-center transition ${getDayBgClass(cell.count)} ${
+                        cell.isToday ? 'ring-2 ring-brand-500 ring-offset-1' : ''
+                      } ${isSelected ? 'scale-105 shadow-sm' : ''}`}
+                    >
+                      <span className="text-xs leading-none">{cell.day}</span>
+                      <span className="text-[9px] mt-1 opacity-85 leading-none">
+                        {cell.count > 0 ? `${cell.count}枚` : '-'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Selected Date Detail */}
+              {selectedDayInfo && (
+                <div className="bg-white rounded-xl p-3 border border-slate-200 flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-700">{selectedDayInfo.date} の学習記録</span>
+                  <span className="font-extrabold text-emerald-600">
+                    {selectedDayInfo.count > 0 ? `${selectedDayInfo.count} 枚学習` : '記録なし'}
+                  </span>
+                </div>
               )}
             </div>
 
-            {/* Main Planet Clicker Target */}
-            <div className="flex flex-col items-center py-1">
-              <button
-                type="button"
-                onClick={handlePlanetTap}
-                className={`relative w-36 h-36 rounded-full bg-gradient-to-tr from-indigo-600 via-purple-600 to-cyan-500 text-white shadow-2xl shadow-indigo-500/40 flex flex-col items-center justify-center select-none transition-transform duration-75 border-2 border-indigo-300/60 ring-4 ring-indigo-500/25 ${
-                  isPressed ? 'scale-95' : 'animate-pulse-slow hover:scale-105'
-                }`}
-              >
-                <span className="text-4xl mb-0.5 drop-shadow">🪐</span>
-                <span className="text-[10px] font-bold tracking-wider text-cyan-100">Vocab-54</span>
-                <span className="text-[11px] font-extrabold text-amber-200 mt-0.5">+{formatNumber(clickPower, 1)} VP</span>
-
-                {popups.map(p => (
-                  <span
-                    key={p.id}
-                    style={{ left: p.x, top: p.y }}
-                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 font-black text-amber-300 drop-shadow text-sm animate-float-up"
-                  >
-                    +{formatNumber(p.val, 1)}
-                  </span>
-                ))}
-              </button>
-
-              {/* Cloud Sync Bar (1時間に1回 または 手動同期) */}
-              <div className="mt-3 w-full bg-slate-950/60 border border-indigo-500/25 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
-                <div className="text-indigo-200/90 leading-tight">
-                  <div className="flex items-center space-x-1 font-semibold">
-                    <IconCloud />
-                    <span>{isLoggedIn ? 'クラウド同期（1時間毎 / 手動）' : '未ログイン（ローカル保存中）'}</span>
-                  </div>
-                  {isLoggedIn && (
-                    <span className="text-[10px] text-slate-400">
-                      最終同期: {formatTimeHM(lastSyncedAt)} {hasUnsyncedCosmos ? '・未同期の変更あり' : '・同期済み'}
-                    </span>
-                  )}
-                </div>
-
-                {isLoggedIn && (
-                  <button
-                    type="button"
-                    onClick={onManualSync}
-                    disabled={isSyncing}
-                    className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-700 text-white font-bold text-[11px] flex items-center space-x-1 shrink-0 transition"
-                  >
-                    <IconRefresh />
-                    <span>{isSyncing ? '同期中...' : '今すぐ同期'}</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Cosmic Facilities Shop (全10施設) */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold text-indigo-200">惑星開発施設（基礎CPSアップグレード）</h4>
-                <span className="text-[11px] text-slate-300">総施設数: {totalFacilitiesCount} 基</span>
-              </div>
-
-              {COSMIC_FACILITIES.map((fac) => {
-                const count = facilities[fac.id] || 0;
-                const cost = getFacilityCost(fac, count);
-                const canAfford = points >= cost;
-
-                return (
-                  <div
-                    key={fac.id}
-                    className="p-3 rounded-2xl border border-indigo-500/25 bg-slate-950/65 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-bold text-sm text-white flex items-center space-x-1.5 flex-wrap gap-y-1">
-                        <span>{fac.icon}</span>
-                        <span>{fac.name}</span>
-                        <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-indigo-500/25 text-indigo-200 border border-indigo-400/30">
-                          {count} 基
-                        </span>
-                        <span className="text-[11px] font-bold text-emerald-400">
-                          cps+{formatNumber(fac.baseCps, 1)}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-300/80 mt-0.5">{fac.desc}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onBuyFacility(fac)}
-                      disabled={!canAfford}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold shrink-0 transition ${
-                        canAfford
-                          ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30'
-                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                      }`}
-                    >
-                      {formatNumber(cost)} VP
-                    </button>
-                  </div>
-                );
-              })}
+            {/* 12-Week Heatmap */}
+            <div className="bg-white rounded-2xl p-4 border border-slate-200">
+              <StreakHeatmap
+                studyHistory={studyHistory}
+                weeks={16}
+                onSelectDate={(cell) => setSelectedDayInfo(cell)}
+              />
             </div>
           </div>
         </div>
@@ -987,19 +870,21 @@
         return inferred;
       });
 
-      const [cosmosState, setCosmosState] = useState(() => {
-        const saved = localStorage.getItem('VOCAB_COSMOS_V2') || localStorage.getItem('VOCAB_COSMOS_V1');
-        if (saved) {
+      const [studyHistory, setStudyHistory] = useState(() => {
+        const savedHist = localStorage.getItem('VOCAB_STUDY_HISTORY_V1');
+        if (savedHist) {
           try {
-            const norm = normalizeCosmosState(JSON.parse(saved));
-            localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(norm));
-            return norm;
+            const parsed = JSON.parse(savedHist);
+            if (parsed && typeof parsed === 'object') return parsed;
           } catch (e) {}
         }
-        return normalizeCosmosState(null);
+        const savedDecks = localStorage.getItem('VOCAB_FLASHCARDS_DECKS_V1');
+        const inferred = inferHistoryFromDecks(savedDecks ? JSON.parse(savedDecks) : []);
+        localStorage.setItem('VOCAB_STUDY_HISTORY_V1', JSON.stringify(inferred));
+        return inferred;
       });
 
-      const [clickerOpen, setClickerOpen] = useState(false);
+      const [calendarModalOpen, setCalendarModalOpen] = useState(false);
 
       // Firebase Auth & Sync States
       const [user, setUser] = useState(null);
@@ -1013,13 +898,12 @@
       latestDecksRef.current = decks;
       const latestStreakRef = useRef(streak);
       latestStreakRef.current = streak;
-      const latestCosmosRef = useRef(cosmosState);
-      latestCosmosRef.current = cosmosState;
+      const latestHistoryRef = useRef(studyHistory);
+      latestHistoryRef.current = studyHistory;
 
       const dirtyDeckIdsRef = useRef(new Set());
       const deletedDeckIdsRef = useRef(new Set());
-      const streakDirtyRef = useRef(false);
-      const cosmosDirtyRef = useRef(false);
+      const statsDirtyRef = useRef(false);
 
       const [currentView, setCurrentView] = useState('deck-list');
       const [activeDeckId, setActiveDeckId] = useState(null);
@@ -1039,17 +923,11 @@
         }, 0);
       }, [decks]);
 
-      // 基礎 CPS（施設の定数合計） & 語彙・継続倍率 & 合計 CPS
-      const baseFacilityCps = useMemo(() => getBaseFacilityCps(cosmosState.facilities), [cosmosState.facilities]);
-      const vocabMultiplier = useMemo(() => getVocabMultiplier(totalMasteredWords, streak.current), [totalMasteredWords, streak.current]);
-      const effectiveCps = baseFacilityCps * vocabMultiplier;
-
       const updateDirtyIndicator = () => {
         const dirty =
           dirtyDeckIdsRef.current.size > 0 ||
           deletedDeckIdsRef.current.size > 0 ||
-          streakDirtyRef.current ||
-          cosmosDirtyRef.current;
+          statsDirtyRef.current;
         setHasUnsyncedChanges(dirty);
       };
 
@@ -1062,8 +940,7 @@
           forceAll ||
           dirtyDeckIdsRef.current.size > 0 ||
           deletedDeckIdsRef.current.size > 0 ||
-          streakDirtyRef.current ||
-          cosmosDirtyRef.current;
+          statsDirtyRef.current;
 
         if (!hasWork) {
           if (!silent) {
@@ -1094,14 +971,9 @@
             delIds.forEach(id => deletedDeckIdsRef.current.delete(id));
           }
 
-          if (forceAll || streakDirtyRef.current) {
-            await fb.saveStreakToCloud(user.uid, latestStreakRef.current);
-            streakDirtyRef.current = false;
-          }
-
-          if (forceAll || cosmosDirtyRef.current) {
-            await fb.saveCosmosToCloud(user.uid, latestCosmosRef.current);
-            cosmosDirtyRef.current = false;
+          if (forceAll || statsDirtyRef.current) {
+            await fb.saveStatsToCloud(user.uid, latestStreakRef.current, latestHistoryRef.current);
+            statsDirtyRef.current = false;
           }
 
           setLastSyncedAt(Date.now());
@@ -1116,24 +988,6 @@
         }
       };
 
-      // クリッカーの自動加算タイマー（0.25秒刻みで滑らかに加算、ローカルストレージ保存）
-      useEffect(() => {
-        if (effectiveCps <= 0) return;
-        const interval = setInterval(() => {
-          setCosmosState(prev => {
-            const next = {
-              ...prev,
-              points: (prev.points || 0) + (effectiveCps * 0.25)
-            };
-            latestCosmosRef.current = next;
-            cosmosDirtyRef.current = true;
-            localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(next));
-            return next;
-          });
-        }, 250);
-        return () => clearInterval(interval);
-      }, [effectiveCps]);
-
       // 1時間に1回の定期クラウド同期タイマー
       useEffect(() => {
         if (!user) return;
@@ -1144,45 +998,23 @@
         return () => clearInterval(hourlyTimer);
       }, [user]);
 
-      const handleManualClickCosmos = (gainVp) => {
-        setCosmosState(prev => {
-          const next = {
-            ...prev,
-            points: (prev.points || 0) + gainVp
-          };
-          latestCosmosRef.current = next;
-          cosmosDirtyRef.current = true;
-          localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(next));
-          return next;
-        });
-        updateDirtyIndicator();
-      };
-
-      const handleBuyCosmosFacility = (facility) => {
-        const currentCount = (latestCosmosRef.current.facilities || {})[facility.id] || 0;
-        const cost = getFacilityCost(facility, currentCount);
-        if ((latestCosmosRef.current.points || 0) < cost) return;
-
-        const next = {
-          points: latestCosmosRef.current.points - cost,
-          facilities: {
-            ...latestCosmosRef.current.facilities,
-            [facility.id]: currentCount + 1
-          }
+      // カード1枚回答時に日別カウントとストリークを更新
+      const handleRecordCardStudy = () => {
+        const today = getTodayDateStr();
+        const nextHistory = {
+          ...latestHistoryRef.current,
+          [today]: (latestHistoryRef.current[today] || 0) + 1
         };
-        setCosmosState(next);
-        latestCosmosRef.current = next;
-        cosmosDirtyRef.current = true;
-        localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(next));
-        updateDirtyIndicator();
-      };
+        setStudyHistory(nextHistory);
+        latestHistoryRef.current = nextHistory;
+        localStorage.setItem('VOCAB_STUDY_HISTORY_V1', JSON.stringify(nextHistory));
 
-      const applyLocalStreak = (nextStreak) => {
-        const normalized = normalizeStreakState(nextStreak);
-        setStreak(normalized);
-        latestStreakRef.current = normalized;
-        streakDirtyRef.current = true;
-        localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(normalized));
+        const nextStreak = advanceStreakOnStudy(latestStreakRef.current);
+        setStreak(nextStreak);
+        latestStreakRef.current = nextStreak;
+        localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(nextStreak));
+
+        statsDirtyRef.current = true;
         updateDirtyIndicator();
       };
 
@@ -1210,10 +1042,9 @@
               setAuthModalOpen(false);
               setIsSyncing(true);
               try {
-                const [cloudDecks, cloudStreak, cloudCosmos] = await Promise.all([
+                const [cloudDecks, cloudStats] = await Promise.all([
                   fb.loadDecksFromCloud(currentUser.uid),
-                  fb.loadStreakFromCloud(currentUser.uid),
-                  fb.loadCosmosFromCloud(currentUser.uid)
+                  fb.loadStatsFromCloud(currentUser.uid)
                 ]);
 
                 let activeDecks = latestDecksRef.current;
@@ -1223,52 +1054,46 @@
                   await fb.saveAllDecksToCloud(currentUser.uid, latestDecksRef.current);
                 }
 
-                if (cloudStreak) {
-                  const normCloud = normalizeStreakState(cloudStreak);
+                if (cloudStats) {
+                  const normCloud = normalizeStreakState(cloudStats.streak);
                   const localCur = latestStreakRef.current;
-                  const merged = {
+                  const mergedStreak = {
                     current: Math.max(normCloud.current, localCur.current),
                     best: Math.max(normCloud.best, localCur.best),
                     lastStudyDate: [normCloud.lastStudyDate, localCur.lastStudyDate].filter(Boolean).sort().pop() || null
                   };
-                  setStreak(merged);
-                  latestStreakRef.current = merged;
-                  localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(merged));
+                  setStreak(mergedStreak);
+                  latestStreakRef.current = mergedStreak;
+                  localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(mergedStreak));
+
+                  const mergedHistory = { ...latestHistoryRef.current };
+                  Object.entries(cloudStats.history || {}).forEach(([dateKey, countVal]) => {
+                    mergedHistory[dateKey] = Math.max(Number(mergedHistory[dateKey] || 0), Number(countVal || 0));
+                  });
+                  setStudyHistory(mergedHistory);
+                  latestHistoryRef.current = mergedHistory;
+                  localStorage.setItem('VOCAB_STUDY_HISTORY_V1', JSON.stringify(mergedHistory));
                 } else {
-                  const inferred = latestStreakRef.current.lastStudyDate
+                  const inferredStreak = latestStreakRef.current.lastStudyDate
                     ? latestStreakRef.current
                     : inferStreakFromDecks(activeDecks);
-                  setStreak(inferred);
-                  latestStreakRef.current = inferred;
-                  localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(inferred));
-                  await fb.saveStreakToCloud(currentUser.uid, inferred);
-                }
+                  setStreak(inferredStreak);
+                  latestStreakRef.current = inferredStreak;
+                  localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(inferredStreak));
 
-                if (cloudCosmos) {
-                  const normCloudCosmos = normalizeCosmosState(cloudCosmos);
-                  const localCosmos = latestCosmosRef.current;
-                  const mergedFacilities = createEmptyFacilities();
-                  COSMIC_FACILITIES.forEach(item => {
-                    mergedFacilities[item.id] = Math.max(
-                      normCloudCosmos.facilities[item.id] || 0,
-                      localCosmos.facilities[item.id] || 0
-                    );
-                  });
-                  const mergedCosmos = {
-                    points: Math.max(normCloudCosmos.points, localCosmos.points),
-                    facilities: mergedFacilities
-                  };
-                  setCosmosState(mergedCosmos);
-                  latestCosmosRef.current = mergedCosmos;
-                  localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(mergedCosmos));
-                } else {
-                  await fb.saveCosmosToCloud(currentUser.uid, latestCosmosRef.current);
+                  const inferredHist = Object.keys(latestHistoryRef.current).length > 0
+                    ? latestHistoryRef.current
+                    : inferHistoryFromDecks(activeDecks);
+                  setStudyHistory(inferredHist);
+                  latestHistoryRef.current = inferredHist;
+                  localStorage.setItem('VOCAB_STUDY_HISTORY_V1', JSON.stringify(inferredHist));
+
+                  await fb.saveStatsToCloud(currentUser.uid, inferredStreak, inferredHist);
                 }
 
                 dirtyDeckIdsRef.current.clear();
                 deletedDeckIdsRef.current.clear();
-                streakDirtyRef.current = false;
-                cosmosDirtyRef.current = false;
+                statsDirtyRef.current = false;
                 setHasUnsyncedChanges(false);
                 setLastSyncedAt(Date.now());
                 isCloudReadyRef.current = true;
@@ -1389,9 +1214,7 @@
         );
         applyLocalDecks(nextDecks);
         dirtyDeckIdsRef.current.add(activeDeckId);
-
-        const nextStreak = advanceStreakOnStudy(latestStreakRef.current);
-        applyLocalStreak(nextStreak);
+        updateDirtyIndicator();
       };
 
       const handleStartStudyWithConfig = (filter, mode) => {
@@ -1405,7 +1228,12 @@
       };
 
       const handleExportData = () => {
-        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(decks, null, 2));
+        const payload = {
+          decks,
+          streak,
+          studyHistory
+        };
+        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(payload, null, 2));
         const downloadAnchor = document.createElement('a');
         downloadAnchor.setAttribute("href", dataStr);
         downloadAnchor.setAttribute("download", `vocab_master_backup_${getTodayDateStr()}.json`);
@@ -1420,17 +1248,27 @@
         const reader = new FileReader();
         reader.onload = (e) => {
           try {
-            let imported = JSON.parse(e.target.result);
-            if (!Array.isArray(imported)) {
-              if (typeof imported === 'object' && imported !== null) {
-                imported = [imported];
+            let parsed = JSON.parse(e.target.result);
+            let importedDecks = parsed;
+            let importedHistory = null;
+            let importedStreak = null;
+
+            if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
+              if (Array.isArray(parsed.decks)) {
+                importedDecks = parsed.decks;
+                importedHistory = parsed.studyHistory || null;
+                importedStreak = parsed.streak || null;
               } else {
-                alert('無効なデータ形式です。');
-                return;
+                importedDecks = [parsed];
               }
             }
 
-            const sanitizedImport = imported.map((d, index) => {
+            if (!Array.isArray(importedDecks)) {
+              alert('無効なデータ形式です。');
+              return;
+            }
+
+            const sanitizedImport = importedDecks.map((d, index) => {
               const cardsRaw = Array.isArray(d.cards)
                 ? d.cards
                 : (Array.isArray(d.c) ? d.c : (Array.isArray(d.words) ? d.words : []));
@@ -1487,6 +1325,30 @@
             const nextDecks = [...updatedDecks, ...Array.from(importedDeckMap.values())];
             applyLocalDecks(nextDecks);
 
+            if (importedHistory && typeof importedHistory === 'object') {
+              const mergedHist = { ...latestHistoryRef.current };
+              Object.entries(importedHistory).forEach(([k, v]) => {
+                mergedHist[k] = Math.max(Number(mergedHist[k] || 0), Number(v || 0));
+              });
+              setStudyHistory(mergedHist);
+              latestHistoryRef.current = mergedHist;
+              localStorage.setItem('VOCAB_STUDY_HISTORY_V1', JSON.stringify(mergedHist));
+              statsDirtyRef.current = true;
+            }
+
+            if (importedStreak && typeof importedStreak === 'object') {
+              const normImp = normalizeStreakState(importedStreak);
+              const mergedStreak = {
+                current: Math.max(normImp.current, latestStreakRef.current.current),
+                best: Math.max(normImp.best, latestStreakRef.current.best),
+                lastStudyDate: [normImp.lastStudyDate, latestStreakRef.current.lastStudyDate].filter(Boolean).sort().pop() || null
+              };
+              setStreak(mergedStreak);
+              latestStreakRef.current = mergedStreak;
+              localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(mergedStreak));
+              statsDirtyRef.current = true;
+            }
+
             affectedDeckIds.forEach(id => {
               dirtyDeckIdsRef.current.add(id);
               deletedDeckIdsRef.current.delete(id);
@@ -1515,8 +1377,9 @@
         }
       };
 
-      const studiedToday = streak.lastStudyDate === getTodayDateStr();
-      const totalFacilitiesCount = Object.values(cosmosState.facilities || {}).reduce((a, b) => a + (b || 0), 0);
+      const todayStr = getTodayDateStr();
+      const studiedToday = streak.lastStudyDate === todayStr;
+      const todayCount = studyHistory[todayStr] || 0;
 
       return (
         <div className="min-h-screen flex flex-col">
@@ -1536,17 +1399,16 @@
 
               {/* Header Right Actions */}
               <div className="flex items-center space-x-1.5 sm:space-x-2">
-                {/* Mini-game「語彙宇宙」Quick Button */}
+                {/* Streak Calendar Quick Button */}
                 <button
-                  onClick={() => setClickerOpen(true)}
-                  className="px-2.5 py-1.5 text-xs font-bold text-indigo-100 bg-slate-900 hover:bg-indigo-950 border border-indigo-500/40 rounded-lg transition-colors flex items-center space-x-1.5 shadow-sm"
-                  title="語彙宇宙：言語惑星『Vocab-54』の開発"
+                  onClick={() => setCalendarModalOpen(true)}
+                  className="px-2.5 py-1.5 text-xs font-bold text-slate-700 bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-lg transition-colors flex items-center space-x-1.5 shadow-sm"
+                  title="ストリークカレンダーを開く"
                 >
-                  <span>🪐</span>
-                  <span className="hidden md:inline text-indigo-200">語彙宇宙</span>
-                  <span className="text-amber-300">{formatNumber(cosmosState.points || 0, 1)} VP</span>
-                  <span className="hidden lg:inline text-[10px] text-cyan-300 font-semibold">
-                    (+{formatNumber(effectiveCps, 1)}/s)
+                  <span>🔥</span>
+                  <span className="text-orange-600">{streak.current}日連続</span>
+                  <span className="hidden md:inline text-[11px] text-slate-500 font-semibold">
+                    (今日 {todayCount}枚)
                   </span>
                 </button>
 
@@ -1613,13 +1475,10 @@
                 decks={decks}
                 streak={streak}
                 studiedToday={studiedToday}
+                todayCount={todayCount}
+                studyHistory={studyHistory}
                 totalMasteredWords={totalMasteredWords}
-                baseFacilityCps={baseFacilityCps}
-                vocabMultiplier={vocabMultiplier}
-                effectiveCps={effectiveCps}
-                points={cosmosState.points || 0}
-                totalFacilitiesCount={totalFacilitiesCount}
-                onOpenClicker={() => setClickerOpen(true)}
+                onOpenCalendar={() => setCalendarModalOpen(true)}
                 onOpenStudySetup={(deck) => setStudySetupModalDeck(deck)}
                 onSelectManageDeck={(deckId) => {
                   setActiveDeckId(deckId);
@@ -1649,28 +1508,19 @@
                 studyFilter={studyFilter}
                 studyMode={studyMode}
                 onBack={() => { setCurrentView('deck-list'); setActiveDeckId(null); }}
+                onRecordCardStudy={handleRecordCardStudy}
                 onFinishStudy={handleFinishStudy}
               />
             )}
           </main>
 
-          {/* Modal: Mini-game「語彙宇宙」 */}
-          {clickerOpen && (
-            <CosmicClickerModal
-              streakDays={streak.current}
+          {/* Modal: Streak Calendar */}
+          {calendarModalOpen && (
+            <StreakCalendarModal
+              streak={streak}
+              studyHistory={studyHistory}
               totalMasteredWords={totalMasteredWords}
-              baseFacilityCps={baseFacilityCps}
-              vocabMultiplier={vocabMultiplier}
-              effectiveCps={effectiveCps}
-              cosmosState={cosmosState}
-              isLoggedIn={Boolean(user)}
-              isSyncing={isSyncing}
-              lastSyncedAt={lastSyncedAt}
-              hasUnsyncedCosmos={cosmosDirtyRef.current}
-              onManualClick={handleManualClickCosmos}
-              onBuyFacility={handleBuyCosmosFacility}
-              onManualSync={() => performCloudSync({ forceAll: true, silent: false })}
-              onClose={() => setClickerOpen(false)}
+              onClose={() => setCalendarModalOpen(false)}
             />
           )}
 
@@ -1867,13 +1717,10 @@
       decks,
       streak,
       studiedToday,
+      todayCount,
+      studyHistory,
       totalMasteredWords,
-      baseFacilityCps,
-      vocabMultiplier,
-      effectiveCps,
-      points,
-      totalFacilitiesCount,
-      onOpenClicker,
+      onOpenCalendar,
       onOpenStudySetup,
       onSelectManageDeck,
       onNewDeck,
@@ -1883,66 +1730,57 @@
     }) {
       return (
         <div className="space-y-6">
-          {/* Streak, Mastered Total & Mini-game「語彙宇宙」Stats Bar */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {/* 連続学習日数（ストリーク） */}
-            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex items-center justify-between">
-              <div>
-                <span className="text-xs font-bold text-slate-500 block">連続学習日数</span>
-                <div className="flex items-baseline space-x-1.5 mt-0.5">
-                  <span className="text-2xl font-black text-slate-800">{streak.current}</span>
-                  <span className="text-xs font-bold text-slate-500">日連続</span>
+          {/* Streak Calendar & Learning Stats Panel */}
+          <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="grid grid-cols-3 gap-4 sm:gap-8">
+                <div>
+                  <span className="text-xs font-bold text-slate-500 block">連続学習日数</span>
+                  <div className="flex items-baseline space-x-1 mt-0.5">
+                    <span className="text-2xl font-black text-orange-500">🔥 {streak.current}</span>
+                    <span className="text-xs font-bold text-slate-500">日連続</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">最長記録: {streak.best}日</span>
                 </div>
-                <span className="text-[11px] text-slate-400">
-                  {studiedToday ? '✅ 今日の学習達成済み' : '💡 学習して連続記録を伸ばそう'}（最長 {streak.best}日）
-                </span>
+
+                <div>
+                  <span className="text-xs font-bold text-slate-500 block">今日の学習枚数</span>
+                  <div className="flex items-baseline space-x-1 mt-0.5">
+                    <span className="text-2xl font-black text-emerald-600">{todayCount}</span>
+                    <span className="text-xs font-bold text-slate-500">枚</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    {studiedToday ? '✅ 今日の目標達成' : '💡 1枚以上で継続'}
+                  </span>
+                </div>
+
+                <div>
+                  <span className="text-xs font-bold text-slate-500 block">習得済単語総数</span>
+                  <div className="flex items-baseline space-x-1 mt-0.5">
+                    <span className="text-2xl font-black text-indigo-600">{totalMasteredWords.toLocaleString()}</span>
+                    <span className="text-xs font-bold text-slate-500">語</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">全デッキ合計</span>
+                </div>
               </div>
-              <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-2xl ${
-                streak.current > 0 ? 'bg-orange-50 text-orange-500' : 'bg-slate-100 text-slate-400'
-              }`}>
-                🔥
-              </div>
+
+              <button
+                type="button"
+                onClick={onOpenCalendar}
+                className="px-3.5 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition flex items-center justify-center space-x-1.5 shrink-0"
+              >
+                <IconCalendar />
+                <span>月間カレンダー詳細</span>
+              </button>
             </div>
 
-            {/* 学習済単語の総数（語彙宇宙の倍率の要） */}
-            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex items-center justify-between">
-              <div>
-                <span className="text-xs font-bold text-slate-500 block">学習済単語の総数</span>
-                <div className="flex items-baseline space-x-1.5 mt-0.5">
-                  <span className="text-2xl font-black text-emerald-600">{totalMasteredWords.toLocaleString()}</span>
-                  <span className="text-xs font-bold text-slate-500">単語</span>
-                </div>
-                <span className="text-[11px] text-slate-400">
-                  語彙宇宙の生産倍率: <strong className="text-indigo-600">×{vocabMultiplier.toFixed(2)}</strong>
-                </span>
-              </div>
-              <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl">
-                📚
-              </div>
+            <div className="pt-3 border-t border-slate-100">
+              <StreakHeatmap
+                studyHistory={studyHistory}
+                weeks={16}
+                onSelectDate={onOpenCalendar}
+              />
             </div>
-
-            {/* ミニゲーム「語彙宇宙：言語惑星『Vocab-54』の開発」入口 */}
-            <button
-              type="button"
-              onClick={onOpenClicker}
-              className="cosmic-panel text-white rounded-2xl p-4 border border-indigo-400/40 shadow-sm hover:shadow-md hover:brightness-110 transition flex items-center justify-between text-left"
-            >
-              <div>
-                <span className="text-xs font-bold text-cyan-200 block">
-                  語彙宇宙｜Vocab-54（施設 {totalFacilitiesCount}基 ▶）
-                </span>
-                <div className="flex items-baseline space-x-1.5 mt-0.5">
-                  <span className="text-2xl font-black text-amber-300">{formatNumber(points, 1)}</span>
-                  <span className="text-xs font-bold text-indigo-200">VP</span>
-                </div>
-                <span className="text-[11px] text-indigo-200">
-                  +{formatNumber(effectiveCps, 1)}/秒（基礎 {formatNumber(baseFacilityCps, 1)} × {vocabMultiplier.toFixed(2)}倍）
-                </span>
-              </div>
-              <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-2xl shrink-0">
-                🪐
-              </div>
-            </button>
           </div>
 
           {/* Top Banner */}
@@ -2382,7 +2220,7 @@
     }
 
     // --- FLASHCARD STUDY VIEW ---
-    function StudyView({ deck, studyFilter = 'unmastered', studyMode = 'word-to-meaning', onBack, onFinishStudy }) {
+    function StudyView({ deck, studyFilter = 'unmastered', studyMode = 'word-to-meaning', onBack, onRecordCardStudy, onFinishStudy }) {
       const [localAllCards, setLocalAllCards] = useState(() => Array.isArray(deck.cards) ? [...deck.cards] : []);
       const hasChangesRef = useRef(false);
 
@@ -2453,6 +2291,10 @@
         );
         setLocalAllCards(nextAllCards);
         hasChangesRef.current = true;
+
+        if (onRecordCardStudy) {
+          onRecordCardStudy();
+        }
 
         setReviewedCount(prev => ({
           mastered: isMastered ? prev.mastered + 1 : prev.mastered,
