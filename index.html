@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VocabMaster</title>
+  <title>VocabMaster - 単語フラッシュカード</title>
   <!-- Webアプリ・ファビコンアイコン指定 -->
   <link rel="icon" href="icon.ico" type="image/png">
   <link rel="apple-touch-icon" href="icon.ico">
@@ -47,6 +47,32 @@
     .rotate-y-180 {
       transform: rotateY(180deg);
     }
+    /* Cosmic Starfield Background (Mini-game Only) */
+    .cosmic-panel {
+      background-color: #090d24;
+      background-image:
+        radial-gradient(1px 1px at 20px 30px, rgba(255,255,255,0.85), rgba(0,0,0,0)),
+        radial-gradient(1.5px 1.5px at 90px 140px, rgba(165,180,252,0.85), rgba(0,0,0,0)),
+        radial-gradient(1px 1px at 170px 70px, rgba(255,255,255,0.7), rgba(0,0,0,0)),
+        radial-gradient(2px 2px at 260px 210px, rgba(196,181,253,0.75), rgba(0,0,0,0)),
+        radial-gradient(ellipse at top, #17214d 0%, #090d24 75%);
+      background-size: 320px 240px, 320px 240px, 320px 240px, 320px 240px, 100% 100%;
+    }
+    /* Clicker Pop Animation */
+    @keyframes floatUp {
+      0% { opacity: 1; transform: translateY(0) scale(1); }
+      100% { opacity: 0; transform: translateY(-54px) scale(1.25); }
+    }
+    .animate-float-up {
+      animation: floatUp 0.7s ease-out forwards;
+    }
+    @keyframes pulseSlow {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.04); }
+    }
+    .animate-pulse-slow {
+      animation: pulseSlow 3.5s ease-in-out infinite;
+    }
     /* Scrollbar Styling */
     ::-webkit-scrollbar {
       width: 6px;
@@ -68,7 +94,7 @@
   <div id="root"></div>
 
   <!-- ================================================================= -->
-  <!-- ★ Firebase 初期化スクリプト -->
+  <!-- ★ Firebase 初期化スクリプト（デッキ分割 ＋ キー名短縮圧縮 ＋ VP/施設同期対応） -->
   <!-- ================================================================= -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
@@ -80,66 +106,247 @@
       signOut,
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
-    import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+    import {
+      getFirestore,
+      doc,
+      collection,
+      setDoc,
+      getDoc,
+      getDocs,
+      deleteDoc,
+      writeBatch
+    } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 
-const firebaseConfig = {
-  apiKey: "AIzaSyB1sg3_MbJRrFb6YSUqPIGCz3WHfV5pID0",
-  authDomain: "vocabmaster-45174.firebaseapp.com",
-  projectId: "vocabmaster-45174",
-  storageBucket: "vocabmaster-45174.firebasestorage.app",
-  messagingSenderId: "143154233099",
-  appId: "1:143154233099:web:0bacea8874eff2a5f62c0e"
-};   
+    // ▼ ここだけご自身の firebaseConfig に書き換えてください ▼
+    const firebaseConfig = {
+      apiKey: "AIzaSyB1sg3_MbJRrFb6YSUqPIGCz3WHfV5pID0",
+      authDomain: "vocabmaster-45174.firebaseapp.com",
+      projectId: "vocabmaster-45174",
+      storageBucket: "vocabmaster-45174.firebasestorage.app",
+      messagingSenderId: "143154233099",
+      appId: "1:143154233099:web:0bacea8874eff2a5f62c0e"
+    };
+    // ▲ 書き換えはここまで ▲
 
-    const hasPlaceholder = Object.values(firebaseConfig).some(
-      (v) => typeof v !== 'string' || !v.trim() || v.includes('YOUR_')
-    );
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
 
-    if (hasPlaceholder) {
-      window.FirebaseBridgeError = 'firebaseConfig が未設定（YOUR_API_KEY 等のまま）です。HTML内の firebaseConfig をFirebaseコンソールの値に書き換えてください。';
-      window.dispatchEvent(new Event('firebase-error'));
-    } else {
-      try {
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-
-        window.FirebaseBridge = {
-          auth,
-          db,
-          registerWithEmail: (email, password) => createUserWithEmailAndPassword(auth, email, password),
-          loginWithEmail: (email, password) => signInWithEmailAndPassword(auth, email, password),
-          resetPassword: (email) => sendPasswordResetEmail(auth, email),
-          logout: () => signOut(auth),
-          onAuthChange: (callback) => onAuthStateChanged(auth, callback),
-          saveAppDataToCloud: async (uid, dataObj) => {
-            const docRef = doc(db, "users", uid, "appData", "main");
-            const cleanData = JSON.parse(JSON.stringify(dataObj));
-            const approxBytes = new TextEncoder().encode(JSON.stringify(cleanData)).length;
-            if (approxBytes > 950000) {
-              const sizeErr = new Error('データ容量がFirestoreの上限（約1MB）に近づいています。');
-              sizeErr.code = 'data-too-large';
-              throw sizeErr;
-            }
-            await setDoc(docRef, {
-              ...cleanData,
-              updatedAt: Date.now()
-            });
-          },
-          loadAppDataFromCloud: async (uid) => {
-            const docRef = doc(db, "users", uid, "appData", "main");
-            const docSnap = await getDoc(docRef);
-            return docSnap.exists() ? docSnap.data() : null;
-          }
-        };
-
-        window.dispatchEvent(new Event('firebase-ready'));
-      } catch (err) {
-        console.error('Firebase初期化エラー:', err);
-        window.FirebaseBridgeError = `Firebaseの初期化に失敗しました: ${err?.message || err}`;
-        window.dispatchEvent(new Event('firebase-error'));
+    // -----------------------------------------------------------------
+    // Firestore 容量節約用：キー名短縮（圧縮）＆復元（展開）ヘルパー
+    // -----------------------------------------------------------------
+    const packCard = (card) => {
+      const packed = {
+        i: String(card.id || ''),
+        w: String(card.word || ''),
+        m: String(card.meaning || '')
+      };
+      if (card.partOfSpeech) packed.p = card.partOfSpeech;
+      if (card.example) packed.e = card.example;
+      if (card.exampleMeaning) packed.em = card.exampleMeaning;
+      if (card.mastered) packed.ms = 1;
+      if (card.mastered && typeof card.reviewInterval === 'number' && card.reviewInterval > 0) {
+        packed.ri = card.reviewInterval;
       }
-    }
+      if (card.lastReviewedDate) packed.lr = card.lastReviewedDate;
+      if (card.mastered && card.nextReviewDate) packed.nr = card.nextReviewDate;
+      if (card.createdAt) packed.ca = card.createdAt;
+      return packed;
+    };
+
+    const unpackCard = (p) => {
+      const mastered = Boolean(p.ms ?? p.mastered);
+      const rawInterval = p.ri ?? p.reviewInterval;
+      return {
+        id: String(p.i ?? p.id ?? ''),
+        word: String(p.w ?? p.word ?? ''),
+        meaning: String(p.m ?? p.meaning ?? ''),
+        partOfSpeech: String(p.p ?? p.partOfSpeech ?? ''),
+        example: String(p.e ?? p.example ?? ''),
+        exampleMeaning: String(p.em ?? p.exampleMeaning ?? ''),
+        mastered,
+        reviewInterval: mastered ? (typeof rawInterval === 'number' && rawInterval >= 1 ? rawInterval : 1) : 0,
+        lastReviewedDate: (p.lr ?? p.lastReviewedDate) || null,
+        nextReviewDate: mastered ? ((p.nr ?? p.nextReviewDate) || null) : null,
+        ...(p.ca || p.createdAt ? { createdAt: p.ca ?? p.createdAt } : {})
+      };
+    };
+
+    const packDeck = (deck) => {
+      const packed = {
+        t: String(deck.title || '無題のデッキ'),
+        c: Array.isArray(deck.cards) ? deck.cards.map(packCard) : [],
+        u: Date.now()
+      };
+      if (deck.description) packed.d = deck.description;
+      if (deck.color && deck.color !== 'indigo') packed.cl = deck.color;
+      if (deck.createdAt) packed.ca = deck.createdAt;
+      return packed;
+    };
+
+    const unpackDeck = (deckId, data) => {
+      const rawCards = Array.isArray(data.c) ? data.c : (Array.isArray(data.cards) ? data.cards : []);
+      return {
+        id: String(deckId),
+        title: String(data.t ?? data.title ?? data.name ?? '無題のデッキ'),
+        description: String(data.d ?? data.description ?? ''),
+        color: data.cl ?? data.color ?? 'indigo',
+        createdAt: data.ca ?? data.createdAt ?? Date.now(),
+        updatedAt: data.u ?? data.updatedAt ?? 0,
+        cards: rawCards.map(unpackCard)
+      };
+    };
+
+    const saveAllDecksInternal = async (uid, decks) => {
+      if (!Array.isArray(decks) || decks.length === 0) return;
+      const CHUNK_SIZE = 450;
+      for (let i = 0; i < decks.length; i += CHUNK_SIZE) {
+        const batch = writeBatch(db);
+        const chunk = decks.slice(i, i + CHUNK_SIZE);
+        for (const deck of chunk) {
+          const deckRef = doc(db, "users", uid, "decks", String(deck.id));
+          batch.set(deckRef, packDeck(deck));
+        }
+        await batch.commit();
+      }
+    };
+
+    const deleteAllDecksInternal = async (uid, deckIds) => {
+      if (!Array.isArray(deckIds) || deckIds.length === 0) return;
+      const CHUNK_SIZE = 450;
+      for (let i = 0; i < deckIds.length; i += CHUNK_SIZE) {
+        const batch = writeBatch(db);
+        const chunk = deckIds.slice(i, i + CHUNK_SIZE);
+        for (const deckId of chunk) {
+          const deckRef = doc(db, "users", uid, "decks", String(deckId));
+          batch.delete(deckRef);
+        }
+        await batch.commit();
+      }
+    };
+
+    const FACILITY_KEYS = [
+      'transceiver',
+      'detector',
+      'cruiser',
+      'refinery',
+      'stardust',
+      'plant',
+      'squirrel',
+      'satellite',
+      'radioactive',
+      'rocket'
+    ];
+
+    // React側（text/babel）から安全に呼び出せるようにブリッジを公開
+    window.FirebaseBridge = {
+      auth,
+      db,
+      registerWithEmail: (email, password) => createUserWithEmailAndPassword(auth, email, password),
+      loginWithEmail: (email, password) => signInWithEmailAndPassword(auth, email, password),
+      resetPassword: (email) => sendPasswordResetEmail(auth, email),
+      logout: () => signOut(auth),
+      onAuthChange: (callback) => onAuthStateChanged(auth, callback),
+
+      saveDeckToCloud: async (uid, deck) => {
+        if (!deck || !deck.id) return;
+        const deckRef = doc(db, "users", uid, "decks", String(deck.id));
+        await setDoc(deckRef, packDeck(deck));
+      },
+
+      deleteDeckFromCloud: async (uid, deckId) => {
+        if (!deckId) return;
+        const deckRef = doc(db, "users", uid, "decks", String(deckId));
+        await deleteDoc(deckRef);
+      },
+
+      saveAllDecksToCloud: saveAllDecksInternal,
+      deleteAllDecksFromCloud: deleteAllDecksInternal,
+
+      // ストリークデータの保存・読み込み（users/{uid}/meta/stats）
+      saveStreakToCloud: async (uid, streakData) => {
+        const metaRef = doc(db, "users", uid, "meta", "stats");
+        await setDoc(metaRef, {
+          c: Number(streakData.current || 0),
+          b: Number(streakData.best || 0),
+          l: streakData.lastStudyDate || null
+        }, { merge: true });
+      },
+
+      loadStreakFromCloud: async (uid) => {
+        const metaRef = doc(db, "users", uid, "meta", "stats");
+        const snap = await getDoc(metaRef);
+        if (!snap.exists()) return null;
+        const d = snap.data();
+        return {
+          current: Number(d.c ?? d.current ?? 0),
+          best: Number(d.b ?? d.best ?? 0),
+          lastStudyDate: (d.l ?? d.lastStudyDate) || null
+        };
+      },
+
+      // ミニゲーム「語彙宇宙」の「VP」と「施設数」だけをクラウドに保存・読み込み（users/{uid}/meta/cosmos）
+      saveCosmosToCloud: async (uid, cosmosData) => {
+        const cosmosRef = doc(db, "users", uid, "meta", "cosmos");
+        const facilities = cosmosData.facilities || {};
+        const packedFacilities = {};
+        for (const key of FACILITY_KEYS) {
+          packedFacilities[key] = Number(facilities[key] || 0);
+        }
+        await setDoc(cosmosRef, {
+          vp: Number(cosmosData.points || 0),
+          f: packedFacilities,
+          u: Date.now()
+        });
+      },
+
+      loadCosmosFromCloud: async (uid) => {
+        const cosmosRef = doc(db, "users", uid, "meta", "cosmos");
+        const snap = await getDoc(cosmosRef);
+        if (!snap.exists()) return null;
+        const d = snap.data();
+        const f = d.f || {};
+        const loadedFacilities = {};
+        for (const key of FACILITY_KEYS) {
+          loadedFacilities[key] = Number(f[key] || 0);
+        }
+        return {
+          points: Number(d.vp ?? 0),
+          facilities: loadedFacilities
+        };
+      },
+
+      loadDecksFromCloud: async (uid) => {
+        const decksCol = collection(db, "users", uid, "decks");
+        const snapshot = await getDocs(decksCol);
+
+        if (!snapshot.empty) {
+          const loaded = [];
+          snapshot.forEach((docSnap) => {
+            loaded.push(unpackDeck(docSnap.id, docSnap.data()));
+          });
+          loaded.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          return loaded;
+        }
+
+        const legacyRef = doc(db, "users", uid, "appData", "main");
+        const legacySnap = await getDoc(legacyRef);
+        if (legacySnap.exists()) {
+          const legacyPayload = legacySnap.data().payload;
+          if (Array.isArray(legacyPayload) && legacyPayload.length > 0) {
+            const migrated = legacyPayload.map((d, idx) =>
+              unpackDeck(String(d.id || 'deck_' + Date.now() + '_' + idx), d)
+            );
+            await saveAllDecksInternal(uid, migrated);
+            return migrated;
+          }
+        }
+
+        return null;
+      }
+    };
+
+    window.dispatchEvent(new Event('firebase-ready'));
   </script>
 
   <script type="text/babel">
@@ -147,6 +354,318 @@ const firebaseConfig = {
 
     // --- SAMPLE DEFAULT DECKS ---
     const DEFAULT_DECKS = [];
+
+    // クラウド自動同期間隔：1時間（3,600,000ミリ秒）
+    const CLOUD_SYNC_INTERVAL_MS = 60 * 60 * 1000;
+
+    // --- COSMIC FACILITIES CONFIG（言語惑星『Vocab-54』の開発：基礎CPS定数アップグレード） ---
+    const COSMIC_FACILITIES = [
+      {
+        id: 'transceiver',
+        icon: '📻',
+        name: '新型トランシーバー',
+        desc: 'より効率的な探索を可能にする',
+        baseCost: 15,
+        baseCps: 0.1
+      },
+      {
+        id: 'detector',
+        icon: '📡',
+        name: '言語発見器',
+        desc: 'より精度の高い言語発見を可能にする',
+        baseCost: 100,
+        baseCps: 1
+      },
+      {
+        id: 'cruiser',
+        icon: '🚙',
+        name: 'ランドクルーザー',
+        desc: '行動範囲が広がる',
+        baseCost: 1100,
+        baseCps: 8
+      },
+      {
+        id: 'refinery',
+        icon: '🏭',
+        name: '言語ガス精錬所',
+        desc: '地殻から言語ガスを取り出し活用する',
+        baseCost: 12000,
+        baseCps: 47
+      },
+      {
+        id: 'stardust',
+        icon: '🌠',
+        name: '言語の星屑',
+        desc: '流星から希少な鉱石を入手する',
+        baseCost: 130000,
+        baseCps: 260
+      },
+      {
+        id: 'plant',
+        icon: '🌱',
+        name: '言語プラント',
+        desc: '丹精込めて言語を栽培する',
+        baseCost: 1400000,
+        baseCps: 1400
+      },
+      {
+        id: 'squirrel',
+        icon: '🐿️',
+        name: '言語リス',
+        desc: '原生生物から言語を抽出する',
+        baseCost: 20000000,
+        baseCps: 7800
+      },
+      {
+        id: 'satellite',
+        icon: '🛰️',
+        name: '図書館型衛星',
+        desc: '空に浮かぶ衛星へとロケットを飛ばす',
+        baseCost: 330000000,
+        baseCps: 44000
+      },
+      {
+        id: 'radioactive',
+        icon: '☢️',
+        name: '放射性単語物質',
+        desc: '危険だが非常に高エネルギーな物質を扱う',
+        baseCost: 5100000000,
+        baseCps: 260000
+      },
+      {
+        id: 'rocket',
+        icon: '🚀',
+        name: '大型言語ロケット',
+        desc: '隣の言語惑星へ大規模な開発に向かう',
+        baseCost: 75000000000,
+        baseCps: 1600000
+      }
+    ];
+
+    const createEmptyFacilities = () => {
+      const obj = {};
+      COSMIC_FACILITIES.forEach(f => { obj[f.id] = 0; });
+      return obj;
+    };
+
+    const normalizeCosmosState = (raw) => {
+      const baseFac = createEmptyFacilities();
+      if (!raw || typeof raw !== 'object') {
+        return { points: 0, facilities: baseFac };
+      }
+      const f = raw.facilities || {};
+      COSMIC_FACILITIES.forEach(item => {
+        baseFac[item.id] = Math.max(0, Number(f[item.id] || 0));
+      });
+      return {
+        points: Math.max(0, Number(raw.points ?? raw.vp ?? 0)),
+        facilities: baseFac
+      };
+    };
+
+    // 施設コスト計算（購入ごとに 1.15倍）
+    const getFacilityCost = (facility, count) => {
+      return Math.ceil(facility.baseCost * Math.pow(1.15, count || 0));
+    };
+
+    // アップグレード施設による基礎 CPS（定数加算の合計）
+    const getBaseFacilityCps = (facilities) => {
+      const f = facilities || {};
+      return COSMIC_FACILITIES.reduce((sum, item) => {
+        return sum + item.baseCps * (f[item.id] || 0);
+      }, 0);
+    };
+
+    // 語彙数＆連続日数による倍率計算（語彙習得が一番大きく影響する設計）
+    // 倍率 = 1 + (学習済単語数 × 0.1) + (連続学習日数 × 0.05)
+    const getVocabMultiplier = (totalMasteredWords, streakDays) => {
+      return 1 + (totalMasteredWords * 0.1) + (streakDays * 0.05);
+    };
+
+    // 大きな数値の読みやすいフォーマット（小数点付きCPSと million / billion 表示対応）
+    const formatNumber = (num, decimals = 0) => {
+      if (!Number.isFinite(num)) return '0';
+      const abs = Math.abs(num);
+      if (abs === 0) return '0';
+      if (abs < 10) {
+        return decimals > 0 ? num.toFixed(decimals) : Math.floor(num).toLocaleString();
+      }
+      if (abs < 1000000) {
+        return decimals > 0 && abs < 100
+          ? num.toFixed(decimals)
+          : Math.floor(num).toLocaleString();
+      }
+      if (abs < 1e9) return (num / 1e6).toFixed(2) + ' million';
+      if (abs < 1e12) return (num / 1e9).toFixed(2) + ' billion';
+      return (num / 1e12).toFixed(2) + ' trillion';
+    };
+
+    // 時刻フォーマット (HH:MM)
+    const formatTimeHM = (ts) => {
+      if (!ts) return '未同期';
+      const d = new Date(ts);
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    };
+
+    // --- FORGETTING CURVE & STREAK DATE HELPERS (YYYY-MM-DD) ---
+    const getTodayDateStr = () => {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    };
+
+    const addDaysToDateStr = (baseDateStr, days) => {
+      const [y, m, d] = baseDateStr.split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      dt.setDate(dt.getDate() + days);
+      const ny = dt.getFullYear();
+      const nm = String(dt.getMonth() + 1).padStart(2, '0');
+      const nd = String(dt.getDate()).padStart(2, '0');
+      return `${ny}-${nm}-${nd}`;
+    };
+
+    const normalizeStreakState = (rawStreak) => {
+      const today = getTodayDateStr();
+      const yesterday = addDaysToDateStr(today, -1);
+      if (!rawStreak || typeof rawStreak !== 'object') {
+        return { current: 0, best: 0, lastStudyDate: null };
+      }
+      const last = rawStreak.lastStudyDate || null;
+      const best = Number(rawStreak.best || rawStreak.current || 0);
+      let current = Number(rawStreak.current || 0);
+
+      if (!last || (last !== today && last !== yesterday)) {
+        current = 0;
+      }
+      return {
+        current,
+        best: Math.max(best, current),
+        lastStudyDate: last
+      };
+    };
+
+    const inferStreakFromDecks = (deckList) => {
+      const today = getTodayDateStr();
+      const yesterday = addDaysToDateStr(today, -1);
+      const datesSet = new Set();
+      if (Array.isArray(deckList)) {
+        deckList.forEach(d => {
+          if (Array.isArray(d.cards)) {
+            d.cards.forEach(c => {
+              if (c && c.lastReviewedDate) datesSet.add(c.lastReviewedDate);
+            });
+          }
+        });
+      }
+      if (datesSet.size === 0) {
+        return { current: 0, best: 0, lastStudyDate: null };
+      }
+      const sorted = Array.from(datesSet).sort();
+      const latest = sorted[sorted.length - 1];
+      let anchor = null;
+      if (datesSet.has(today)) anchor = today;
+      else if (datesSet.has(yesterday)) anchor = yesterday;
+
+      let count = 0;
+      let cursor = anchor;
+      while (cursor && datesSet.has(cursor)) {
+        count += 1;
+        cursor = addDaysToDateStr(cursor, -1);
+      }
+      return {
+        current: count,
+        best: count,
+        lastStudyDate: latest
+      };
+    };
+
+    const advanceStreakOnStudy = (prevStreak) => {
+      const normalized = normalizeStreakState(prevStreak);
+      const today = getTodayDateStr();
+      const yesterday = addDaysToDateStr(today, -1);
+
+      if (normalized.lastStudyDate === today) {
+        const nextCurrent = Math.max(1, normalized.current);
+        return {
+          current: nextCurrent,
+          best: Math.max(normalized.best, nextCurrent),
+          lastStudyDate: today
+        };
+      }
+
+      const nextCurrent = normalized.lastStudyDate === yesterday ? normalized.current + 1 : 1;
+      return {
+        current: nextCurrent,
+        best: Math.max(normalized.best, nextCurrent),
+        lastStudyDate: today
+      };
+    };
+
+    const normalizeCardReviewState = (card) => {
+      if (!card) return card;
+      const today = getTodayDateStr();
+      if (card.mastered) {
+        const interval = (typeof card.reviewInterval === 'number' && card.reviewInterval >= 1) ? card.reviewInterval : 1;
+        const lastReviewedDate = card.lastReviewedDate || today;
+        const nextReviewDate = card.nextReviewDate || addDaysToDateStr(lastReviewedDate, interval);
+        return {
+          ...card,
+          mastered: true,
+          reviewInterval: interval,
+          lastReviewedDate,
+          nextReviewDate
+        };
+      }
+      return {
+        ...card,
+        mastered: false,
+        reviewInterval: 0,
+        lastReviewedDate: card.lastReviewedDate || null,
+        nextReviewDate: null
+      };
+    };
+
+    const normalizeDecksReviewState = (deckList) => {
+      if (!Array.isArray(deckList)) return [];
+      return deckList.map(deck => ({
+        ...deck,
+        cards: Array.isArray(deck.cards) ? deck.cards.map(normalizeCardReviewState) : []
+      }));
+    };
+
+    const isCardDueForReview = (card) => {
+      if (!card || !card.mastered) return false;
+      const today = getTodayDateStr();
+      const nextDate = card.nextReviewDate || addDaysToDateStr(today, 1);
+      return nextDate <= today;
+    };
+
+    const applyReviewOutcome = (card, isMastered) => {
+      const today = getTodayDateStr();
+      if (!isMastered) {
+        return {
+          ...card,
+          mastered: false,
+          reviewInterval: 0,
+          lastReviewedDate: today,
+          nextReviewDate: null
+        };
+      }
+
+      const nextInterval = card.mastered && card.reviewInterval >= 1
+        ? card.reviewInterval * 2
+        : 1;
+
+      return {
+        ...card,
+        mastered: true,
+        reviewInterval: nextInterval,
+        lastReviewedDate: today,
+        nextReviewDate: addDaysToDateStr(today, nextInterval)
+      };
+    };
 
     // PRESET COLOR MAP
     const COLOR_MAP = {
@@ -158,7 +677,6 @@ const firebaseConfig = {
       purple: { bg: 'bg-purple-500', lightBg: 'bg-purple-50', text: 'text-purple-600', border: 'border-purple-200', ring: 'ring-purple-500' }
     };
 
-    // DYNAMIC COLOR RESOLVER
     const getDeckTheme = (colorInput) => {
       if (COLOR_MAP[colorInput]) {
         const p = COLOR_MAP[colorInput];
@@ -172,6 +690,7 @@ const firebaseConfig = {
           raw: colorInput
         };
       }
+
       const c = colorInput || '#3b82f6';
       return {
         bgClass: '',
@@ -184,34 +703,14 @@ const firebaseConfig = {
       };
     };
 
-    // DATE UTILITIES (LOCAL YYYY-MM-DD)
-    const getTodayKey = (dateObj = new Date()) => {
-      const y = dateObj.getFullYear();
-      const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-      const d = String(dateObj.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
-    };
-
-    const addDaysToDateKey = (dateKey, days) => {
-      const [y, m, d] = dateKey.split('-').map(Number);
-      const dt = new Date(y, m - 1, d);
-      dt.setDate(dt.getDate() + days);
-      return getTodayKey(dt);
-    };
-
-    // FILTER MODES CONFIG
     const FILTER_MODES = {
       unmastered: { name: "習得モード", desc: "未習得の単語のみ出題", badge: "bg-amber-100 text-amber-800 border-amber-200" },
       mastered: { name: "復習モード", desc: "忘却曲線に基づき復習時期の単語を出題", badge: "bg-emerald-100 text-emerald-800 border-emerald-200" },
       all: { name: "テストモード", desc: "習得・未習得に関係なく全出題", badge: "bg-indigo-100 text-indigo-800 border-indigo-200" }
     };
 
-    // Firebase Auth エラーコードの日本語変換
     const getAuthErrorMessage = (error) => {
-      const code = error?.code || '';
-      if (code === 'auth/invalid-api-key' || code.includes('api-key-not-valid')) {
-        return 'Firebaseの apiKey が無効です。firebaseConfig の設定値を確認してください。';
-      }
+      const code = error.code || '';
       switch (code) {
         case 'auth/invalid-email':
           return 'メールアドレスの形式が正しくありません。';
@@ -227,47 +726,11 @@ const firebaseConfig = {
           return 'パスワードは6文字以上で設定してください。';
         case 'auth/too-many-requests':
           return '試行回数が多すぎます。しばらく時間をおいてから再度お試しください。';
-        case 'auth/network-request-failed':
-          return 'ネットワーク接続に失敗しました。通信状態やブラウザ設定を確認してください。';
         case 'auth/operation-not-allowed':
           return 'Firebaseコンソールで「メール/パスワード」ログインが有効になっていません。';
         default:
-          return error?.message || '認証エラーが発生しました。';
+          return error.message || '認証エラーが発生しました。';
       }
-    };
-
-    // Firestore 同期エラーコードの日本語変換
-    const getFirestoreErrorMessage = (error) => {
-      const code = error?.code || '';
-      switch (code) {
-        case 'permission-denied':
-          return 'アクセス権限がありません（Firestoreのセキュリティルールを確認・公開してください）。';
-        case 'not-found':
-          return 'Firestoreデータベースが見つかりません。コンソールで作成済みか確認してください。';
-        case 'unavailable':
-          return 'クラウドに接続できません。通信状態を確認して再試行してください。';
-        case 'resource-exhausted':
-          return 'Firestoreの書き込み上限（割り当て制限）に達しました。';
-        case 'data-too-large':
-        case 'invalid-argument':
-          return error?.message || 'データ形式または容量上限（1MB）エラーが発生しました。';
-        case 'failed-precondition':
-          return 'Firestoreの前提条件エラーです。データベースの作成状況を確認してください。';
-        default:
-          return error?.message || 'クラウド同期中にエラーが発生しました。';
-      }
-    };
-
-    // 学習履歴（YYYY-MM-DD -> 枚数）を日付ごとに大きい方で統合
-    const mergeStudyHistory = (baseHistory = {}, incomingHistory = {}) => {
-      const merged = { ...baseHistory };
-      Object.entries(incomingHistory || {}).forEach(([k, v]) => {
-        const nextVal = Number(v || 0);
-        if (!Number.isNaN(nextVal)) {
-          merged[k] = Math.max(Number(merged[k] || 0), nextVal);
-        }
-      });
-      return merged;
     };
 
     // --- SVG ICONS COMPONENTS ---
@@ -284,13 +747,11 @@ const firebaseConfig = {
     const IconUpload = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>;
     const IconArrowLeft = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>;
     const IconLayers = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" /></svg>;
-    const IconSparkles = () => <svg className="w-6 h-6 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" /></svg>;
+    const IconSparkles = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" /></svg>;
     const IconCloud = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" /></svg>;
     const IconMail = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>;
-    const IconCalendar = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>;
-    const IconUser = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>;
+    const IconRefresh = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>;
 
-    // Utility TTS Speak
     const speakText = (text, lang = 'en-US') => {
       if (!('speechSynthesis' in window) || !text) return;
       window.speechSynthesis.cancel();
@@ -300,107 +761,200 @@ const firebaseConfig = {
       window.speechSynthesis.speak(utterance);
     };
 
-    // --- MONTH CALENDAR GRID COMPONENT ---
-    function MonthCalendarGrid({ studyHistory, viewDate, onPrevMonth, onNextMonth }) {
-      const year = viewDate.getFullYear();
-      const month = viewDate.getMonth();
-      const todayKey = getTodayKey();
+    // --- COSMIC CLICKER MINI-GAME MODAL（「語彙宇宙：言語惑星『Vocab-54』の開発」） ---
+    function CosmicClickerModal({
+      streakDays,
+      totalMasteredWords,
+      baseFacilityCps,
+      vocabMultiplier,
+      effectiveCps,
+      cosmosState,
+      isLoggedIn,
+      isSyncing,
+      lastSyncedAt,
+      hasUnsyncedCosmos,
+      onManualClick,
+      onBuyFacility,
+      onManualSync,
+      onClose
+    }) {
+      const [popups, setPopups] = useState([]);
+      const [isPressed, setIsPressed] = useState(false);
 
-      const firstDayOfWeek = new Date(year, month, 1).getDay();
-      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const points = cosmosState.points || 0;
+      const facilities = cosmosState.facilities || {};
 
-      const cells = [];
-      for (let i = 0; i < firstDayOfWeek; i++) {
-        cells.push(null);
-      }
-      for (let d = 1; d <= daysInMonth; d++) {
-        const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-        cells.push({
-          day: d,
-          key,
-          count: Number(studyHistory?.[key] || 0),
-          isToday: key === todayKey
-        });
-      }
+      // 1タップあたりの獲得VP: 語彙倍率 + 合計CPSの5%
+      const clickPower = Math.max(1, vocabMultiplier + effectiveCps * 0.05);
 
-      const weekDays = [
-        { label: '日', color: 'text-rose-500' },
-        { label: '月', color: 'text-slate-500' },
-        { label: '火', color: 'text-slate-500' },
-        { label: '水', color: 'text-slate-500' },
-        { label: '木', color: 'text-slate-500' },
-        { label: '金', color: 'text-slate-500' },
-        { label: '土', color: 'text-sky-500' }
-      ];
+      const totalFacilitiesCount = Object.values(facilities).reduce((a, b) => a + (b || 0), 0);
+
+      const handlePlanetTap = (e) => {
+        setIsPressed(true);
+        setTimeout(() => setIsPressed(false), 90);
+
+        const rect = e.currentTarget.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const id = Date.now() + Math.random();
+
+        setPopups(prev => [...prev.slice(-12), { id, x, y, val: clickPower }]);
+        setTimeout(() => {
+          setPopups(prev => prev.filter(p => p.id !== id));
+        }, 700);
+
+        onManualClick(clickPower);
+      };
 
       return (
-        <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-4 sm:p-5 select-none">
-          <div className="flex items-center justify-between mb-4">
-            <button
-              type="button"
-              onClick={onPrevMonth}
-              className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-full text-xs font-bold text-slate-600 shadow-sm transition flex items-center space-x-1"
-            >
-              <span>◀</span>
-              <span>前月</span>
-            </button>
-
-            <h4 className="font-bold text-sm sm:text-base text-slate-800 tracking-tight">
-              {year}年 {month + 1}月 （月間カレンダー）
-            </h4>
-
-            <button
-              type="button"
-              onClick={onNextMonth}
-              className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-full text-xs font-bold text-slate-600 shadow-sm transition flex items-center space-x-1"
-            >
-              <span>次月</span>
-              <span>▶</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-7 gap-1.5 mb-2 text-center">
-            {weekDays.map((w) => (
-              <div key={w.label} className={`text-xs font-bold ${w.color}`}>
-                {w.label}
+        <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="cosmic-panel text-slate-100 rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-indigo-400/35 space-y-5 max-h-[90vh] overflow-y-auto">
+            {/* Header */}
+            <div className="flex justify-between items-center border-b border-indigo-500/25 pb-3">
+              <div>
+                <h3 className="font-extrabold text-lg text-white flex items-center space-x-1.5">
+                  <span>🪐 語彙宇宙</span>
+                </h3>
+                <p className="text-xs text-cyan-200/90 font-medium">言語惑星『Vocab-54』の開発</p>
               </div>
-            ))}
-          </div>
+              <button onClick={onClose} className="p-1.5 text-slate-300 hover:text-white rounded-lg hover:bg-white/10">
+                <IconX />
+              </button>
+            </div>
 
-          <div className="grid grid-cols-7 gap-1.5">
-            {cells.map((cell, idx) => {
-              if (!cell) {
-                return <div key={`empty_${idx}`} className="h-12 sm:h-14" />;
-              }
+            {/* CPS & VP Status Card */}
+            <div className="bg-slate-950/65 rounded-2xl p-4 border border-indigo-400/30 shadow-inner space-y-3">
+              <div className="text-center">
+                <span className="text-[11px] font-semibold text-indigo-300 uppercase tracking-wider">保有 Vocab ポイント</span>
+                <div className="text-3xl sm:text-4xl font-black text-amber-300 tracking-tight mt-0.5 drop-shadow">
+                  {formatNumber(points, 1)} <span className="text-sm font-bold text-amber-200">VP</span>
+                </div>
+              </div>
 
-              const hasStudied = cell.count > 0;
-              let boxClass = 'bg-white border-slate-200 text-slate-700';
-              let subTextClass = 'text-slate-400';
-
-              if (cell.isToday && hasStudied) {
-                boxClass = 'bg-emerald-100/90 border-2 border-amber-500 text-slate-800 shadow-sm';
-                subTextClass = 'text-emerald-800 font-bold';
-              } else if (cell.isToday && !hasStudied) {
-                boxClass = 'bg-white border-2 border-amber-500 text-slate-800';
-                subTextClass = 'text-slate-400';
-              } else if (hasStudied) {
-                boxClass = 'bg-emerald-500 border-emerald-600 text-white shadow-sm';
-                subTextClass = 'text-emerald-50 font-semibold';
-              }
-
-              return (
-                <div
-                  key={cell.key}
-                  className={`h-12 sm:h-14 rounded-xl border flex flex-col items-center justify-center transition ${boxClass}`}
-                  title={`${cell.key}: ${cell.count}枚`}
-                >
-                  <span className="text-xs sm:text-sm font-bold leading-tight">{cell.day}</span>
-                  <span className={`text-[10px] sm:text-[11px] leading-tight mt-0.5 ${subTextClass}`}>
-                    {hasStudied ? `${cell.count}枚` : '-'}
+              <div className="bg-indigo-950/60 rounded-xl p-3 text-xs space-y-1.5 border border-indigo-500/25">
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-300">施設基礎 CPS（計 {totalFacilitiesCount} 基）</span>
+                  <span className="font-bold text-white">
+                    {formatNumber(baseFacilityCps, 1)} /秒
                   </span>
                 </div>
-              );
-            })}
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-300">
+                    語彙倍率（{totalMasteredWords}語 ×0.1 ＋ {streakDays}日 ×0.05）
+                  </span>
+                  <span className="font-bold text-cyan-300">× {vocabMultiplier.toFixed(2)}</span>
+                </div>
+                <div className="border-t border-indigo-500/25 pt-1.5 flex justify-between items-center text-sm">
+                  <span className="font-bold text-indigo-200">合計自動生産 (CPS)</span>
+                  <span className="font-black text-emerald-400">+{formatNumber(effectiveCps, 1)} VP / 秒</span>
+                </div>
+              </div>
+
+              {baseFacilityCps === 0 && (
+                <p className="text-[11px] text-amber-300/90 text-center">
+                  ※ 惑星をタップして 15 VP 貯め、「新型トランシーバー」を導入すると自動開発が始まります！
+                </p>
+              )}
+            </div>
+
+            {/* Main Planet Clicker Target */}
+            <div className="flex flex-col items-center py-1">
+              <button
+                type="button"
+                onClick={handlePlanetTap}
+                className={`relative w-36 h-36 rounded-full bg-gradient-to-tr from-indigo-600 via-purple-600 to-cyan-500 text-white shadow-2xl shadow-indigo-500/40 flex flex-col items-center justify-center select-none transition-transform duration-75 border-2 border-indigo-300/60 ring-4 ring-indigo-500/25 ${
+                  isPressed ? 'scale-95' : 'animate-pulse-slow hover:scale-105'
+                }`}
+              >
+                <span className="text-4xl mb-0.5 drop-shadow">🪐</span>
+                <span className="text-[10px] font-bold tracking-wider text-cyan-100">Vocab-54</span>
+                <span className="text-[11px] font-extrabold text-amber-200 mt-0.5">+{formatNumber(clickPower, 1)} VP</span>
+
+                {popups.map(p => (
+                  <span
+                    key={p.id}
+                    style={{ left: p.x, top: p.y }}
+                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 font-black text-amber-300 drop-shadow text-sm animate-float-up"
+                  >
+                    +{formatNumber(p.val, 1)}
+                  </span>
+                ))}
+              </button>
+
+              {/* Cloud Sync Bar (1時間に1回 または 手動同期) */}
+              <div className="mt-3 w-full bg-slate-950/60 border border-indigo-500/25 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                <div className="text-indigo-200/90 leading-tight">
+                  <div className="flex items-center space-x-1 font-semibold">
+                    <IconCloud />
+                    <span>{isLoggedIn ? 'クラウド同期（1時間毎 / 手動）' : '未ログイン（ローカル保存中）'}</span>
+                  </div>
+                  {isLoggedIn && (
+                    <span className="text-[10px] text-slate-400">
+                      最終同期: {formatTimeHM(lastSyncedAt)} {hasUnsyncedCosmos ? '・未同期の変更あり' : '・同期済み'}
+                    </span>
+                  )}
+                </div>
+
+                {isLoggedIn && (
+                  <button
+                    type="button"
+                    onClick={onManualSync}
+                    disabled={isSyncing}
+                    className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-700 text-white font-bold text-[11px] flex items-center space-x-1 shrink-0 transition"
+                  >
+                    <IconRefresh />
+                    <span>{isSyncing ? '同期中...' : '今すぐ同期'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Cosmic Facilities Shop (全10施設) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-indigo-200">惑星開発施設（基礎CPSアップグレード）</h4>
+                <span className="text-[11px] text-slate-300">総施設数: {totalFacilitiesCount} 基</span>
+              </div>
+
+              {COSMIC_FACILITIES.map((fac) => {
+                const count = facilities[fac.id] || 0;
+                const cost = getFacilityCost(fac, count);
+                const canAfford = points >= cost;
+
+                return (
+                  <div
+                    key={fac.id}
+                    className="p-3 rounded-2xl border border-indigo-500/25 bg-slate-950/65 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-sm text-white flex items-center space-x-1.5 flex-wrap gap-y-1">
+                        <span>{fac.icon}</span>
+                        <span>{fac.name}</span>
+                        <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-indigo-500/25 text-indigo-200 border border-indigo-400/30">
+                          {count} 基
+                        </span>
+                        <span className="text-[11px] font-bold text-emerald-400">
+                          cps+{formatNumber(fac.baseCps, 1)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-300/80 mt-0.5">{fac.desc}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onBuyFacility(fac)}
+                      disabled={!canAfford}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold shrink-0 transition ${
+                        canAfford
+                          ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      {formatNumber(cost)} VP
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       );
@@ -408,267 +962,379 @@ const firebaseConfig = {
 
     // --- MAIN APP COMPONENT ---
     function App() {
-      // Load Decks from LocalStorage
       const [decks, setDecks] = useState(() => {
         const saved = localStorage.getItem('VOCAB_FLASHCARDS_DECKS_V1');
-        return saved ? JSON.parse(saved) : DEFAULT_DECKS;
+        const parsed = saved ? JSON.parse(saved) : DEFAULT_DECKS;
+        const normalized = normalizeDecksReviewState(parsed);
+        if (saved) {
+          localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(normalized));
+        }
+        return normalized;
       });
 
-      // Study History (YYYY-MM-DD -> count)
-      const [studyHistory, setStudyHistory] = useState(() => {
-        const saved = localStorage.getItem('VOCAB_STUDY_HISTORY_V1');
-        return saved ? JSON.parse(saved) : {};
+      const [streak, setStreak] = useState(() => {
+        const savedStreak = localStorage.getItem('VOCAB_STREAK_V1');
+        if (savedStreak) {
+          try {
+            const norm = normalizeStreakState(JSON.parse(savedStreak));
+            localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(norm));
+            return norm;
+          } catch (e) {}
+        }
+        const savedDecks = localStorage.getItem('VOCAB_FLASHCARDS_DECKS_V1');
+        const inferred = inferStreakFromDecks(savedDecks ? JSON.parse(savedDecks) : []);
+        localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(inferred));
+        return inferred;
       });
 
-      // Profile Icon (emoji or image data URL)
-      const [profileIcon, setProfileIcon] = useState(() => {
-        return localStorage.getItem('VOCAB_PROFILE_ICON_V1') || '🎓';
+      const [cosmosState, setCosmosState] = useState(() => {
+        const saved = localStorage.getItem('VOCAB_COSMOS_V2') || localStorage.getItem('VOCAB_COSMOS_V1');
+        if (saved) {
+          try {
+            const norm = normalizeCosmosState(JSON.parse(saved));
+            localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(norm));
+            return norm;
+          } catch (e) {}
+        }
+        return normalizeCosmosState(null);
       });
+
+      const [clickerOpen, setClickerOpen] = useState(false);
 
       // Firebase Auth & Sync States
       const [user, setUser] = useState(null);
-      const [syncStatus, setSyncStatus] = useState('idle');
-      const [syncError, setSyncError] = useState('');
-      const [firebaseInitError, setFirebaseInitError] = useState(() => window.FirebaseBridgeError || '');
       const [authModalOpen, setAuthModalOpen] = useState(false);
+      const [isSyncing, setIsSyncing] = useState(false);
+      const [lastSyncedAt, setLastSyncedAt] = useState(null);
+      const [hasUnsyncedChanges, setHasUnsyncedChanges] = useState(false);
 
-      // 初回クラウド読込前の上書き防止ロック & 離脱時コミット用Ref
-      const isCloudLoadedRef = useRef(false);
-      const studyCommitBeforeLeaveRef = useRef(null);
+      const isCloudReadyRef = useRef(false);
+      const latestDecksRef = useRef(decks);
+      latestDecksRef.current = decks;
+      const latestStreakRef = useRef(streak);
+      latestStreakRef.current = streak;
+      const latestCosmosRef = useRef(cosmosState);
+      latestCosmosRef.current = cosmosState;
 
-      // Calendar Hover & Stats Modal States
-      const [calendarHovered, setCalendarHovered] = useState(false);
-      const [calendarStatsModalOpen, setCalendarStatsModalOpen] = useState(false);
-      const [hoverCalendarDate, setHoverCalendarDate] = useState(() => new Date());
-      const hoverCloseTimeoutRef = useRef(null);
+      const dirtyDeckIdsRef = useRef(new Set());
+      const deletedDeckIdsRef = useRef(new Set());
+      const streakDirtyRef = useRef(false);
+      const cosmosDirtyRef = useRef(false);
 
-      // View state: 'deck-list', 'card-manage', 'study'
       const [currentView, setCurrentView] = useState('deck-list');
       const [activeDeckId, setActiveDeckId] = useState(null);
 
-      // Study configurations
       const [studyFilter, setStudyFilter] = useState('unmastered');
       const [studyMode, setStudyMode] = useState('word-to-meaning');
 
-      // Modals
       const [deckModalOpen, setDeckModalOpen] = useState(false);
       const [editingDeck, setEditingDeck] = useState(null);
       const [studySetupModalDeck, setStudySetupModalDeck] = useState(null);
 
-      const latestDecksRef = useRef(decks);
-      latestDecksRef.current = decks;
-      const latestHistoryRef = useRef(studyHistory);
-      latestHistoryRef.current = studyHistory;
-
-      // Save to LocalStorage
-      useEffect(() => {
-        localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(decks));
+      // 全デッキ内の学習済単語の総数
+      const totalMasteredWords = useMemo(() => {
+        return decks.reduce((sum, deck) => {
+          const cards = Array.isArray(deck.cards) ? deck.cards : [];
+          return sum + cards.filter(c => c && c.mastered).length;
+        }, 0);
       }, [decks]);
 
-      useEffect(() => {
-        localStorage.setItem('VOCAB_STUDY_HISTORY_V1', JSON.stringify(studyHistory));
-      }, [studyHistory]);
+      // 基礎 CPS（施設の定数合計） & 語彙・継続倍率 & 合計 CPS
+      const baseFacilityCps = useMemo(() => getBaseFacilityCps(cosmosState.facilities), [cosmosState.facilities]);
+      const vocabMultiplier = useMemo(() => getVocabMultiplier(totalMasteredWords, streak.current), [totalMasteredWords, streak.current]);
+      const effectiveCps = baseFacilityCps * vocabMultiplier;
 
-      useEffect(() => {
-        localStorage.setItem('VOCAB_PROFILE_ICON_V1', profileIcon);
-      }, [profileIcon]);
-
-      // 明示的なクラウド保存関数
-      const syncToCloudExplicitly = async (nextDecks, nextHistory, options = {}) => {
-        const { force = false } = options;
-        const activeUser = user || window.FirebaseBridge?.auth?.currentUser;
-        if (!activeUser || !window.FirebaseBridge) return false;
-
-        if (!force && !isCloudLoadedRef.current) {
-          setSyncStatus('error');
-          setSyncError('クラウドの初回読み込みが未完了のため自動保存を保留しました。アカウント画面から再読込または手動送信を行ってください。');
-          return false;
-        }
-
-        setSyncStatus('saving');
-        setSyncError('');
-        try {
-          await window.FirebaseBridge.saveAppDataToCloud(activeUser.uid, {
-            payload: nextDecks,
-            studyHistory: nextHistory
-          });
-          isCloudLoadedRef.current = true;
-          localStorage.setItem('VOCAB_LAST_UID_V1', activeUser.uid);
-          setSyncStatus('saved');
-          return true;
-        } catch (err) {
-          console.error('クラウド保存エラー:', err);
-          setSyncStatus('error');
-          setSyncError(getFirestoreErrorMessage(err));
-          return false;
-        }
+      const updateDirtyIndicator = () => {
+        const dirty =
+          dirtyDeckIdsRef.current.size > 0 ||
+          deletedDeckIdsRef.current.size > 0 ||
+          streakDirtyRef.current ||
+          cosmosDirtyRef.current;
+        setHasUnsyncedChanges(dirty);
       };
 
-      // クラウド読み込み（初回ログイン時＆手動再読込用）
-      const loadFromCloud = async (targetUser, options = {}) => {
-        const { allowInitialUpload = true } = options;
-        const fb = window.FirebaseBridge;
-        if (!fb || !targetUser) return false;
+      // 手動・1時間毎の統合クラウド同期処理
+      const performCloudSync = async ({ forceAll = false, silent = false } = {}) => {
+        if (!user || !isCloudReadyRef.current || !window.FirebaseBridge) return;
+        if (isSyncing) return;
 
-        setSyncStatus('loading');
-        setSyncError('');
-        try {
-          const cloudData = await fb.loadAppDataFromCloud(targetUser.uid);
-          const lastUid = localStorage.getItem('VOCAB_LAST_UID_V1');
+        const hasWork =
+          forceAll ||
+          dirtyDeckIdsRef.current.size > 0 ||
+          deletedDeckIdsRef.current.size > 0 ||
+          streakDirtyRef.current ||
+          cosmosDirtyRef.current;
 
-          if (cloudData) {
-            const remoteDecks = Array.isArray(cloudData.payload)
-              ? cloudData.payload
-              : (Array.isArray(cloudData.decks) ? cloudData.decks : null);
-            if (remoteDecks) {
-              latestDecksRef.current = remoteDecks;
-              setDecks(remoteDecks);
-            }
-            const isSameOrNoPrev = !lastUid || lastUid === targetUser.uid;
-            if (cloudData.studyHistory && typeof cloudData.studyHistory === 'object') {
-              const nextHistory = isSameOrNoPrev
-                ? mergeStudyHistory(latestHistoryRef.current, cloudData.studyHistory)
-                : { ...cloudData.studyHistory };
-              latestHistoryRef.current = nextHistory;
-              setStudyHistory(nextHistory);
-            } else if (!isSameOrNoPrev) {
-              latestHistoryRef.current = {};
-              setStudyHistory({});
-            }
-            localStorage.setItem('VOCAB_LAST_UID_V1', targetUser.uid);
-            isCloudLoadedRef.current = true;
-            setSyncStatus('saved');
-            return true;
-          } else if (allowInitialUpload) {
-            if (lastUid && lastUid !== targetUser.uid) {
-              isCloudLoadedRef.current = false;
-              setSyncStatus('error');
-              setSyncError('別アカウントのローカルデータが残っているため自動アップロードを停止しました。現在のデータを保存する場合は「今すぐクラウドへ送信」を押してください。');
-              return false;
-            }
-            await fb.saveAppDataToCloud(targetUser.uid, {
-              payload: latestDecksRef.current,
-              studyHistory: latestHistoryRef.current
-            });
-            localStorage.setItem('VOCAB_LAST_UID_V1', targetUser.uid);
-            isCloudLoadedRef.current = true;
-            setSyncStatus('saved');
-            return true;
-          } else {
-            isCloudLoadedRef.current = true;
-            setSyncStatus('idle');
-            setSyncError('クラウド上にまだ保存データがありません。「今すぐクラウドへ送信」でアップロードできます。');
-            return false;
+        if (!hasWork) {
+          if (!silent) {
+            setLastSyncedAt(Date.now());
           }
+          return;
+        }
+
+        setIsSyncing(true);
+        try {
+          const fb = window.FirebaseBridge;
+
+          if (forceAll) {
+            await fb.saveAllDecksToCloud(user.uid, latestDecksRef.current);
+            dirtyDeckIdsRef.current.clear();
+          } else if (dirtyDeckIdsRef.current.size > 0) {
+            const targetIds = new Set(dirtyDeckIdsRef.current);
+            const decksToSave = latestDecksRef.current.filter(d => targetIds.has(d.id));
+            if (decksToSave.length > 0) {
+              await fb.saveAllDecksToCloud(user.uid, decksToSave);
+            }
+            targetIds.forEach(id => dirtyDeckIdsRef.current.delete(id));
+          }
+
+          if (deletedDeckIdsRef.current.size > 0) {
+            const delIds = Array.from(deletedDeckIdsRef.current);
+            await fb.deleteAllDecksFromCloud(user.uid, delIds);
+            delIds.forEach(id => deletedDeckIdsRef.current.delete(id));
+          }
+
+          if (forceAll || streakDirtyRef.current) {
+            await fb.saveStreakToCloud(user.uid, latestStreakRef.current);
+            streakDirtyRef.current = false;
+          }
+
+          if (forceAll || cosmosDirtyRef.current) {
+            await fb.saveCosmosToCloud(user.uid, latestCosmosRef.current);
+            cosmosDirtyRef.current = false;
+          }
+
+          setLastSyncedAt(Date.now());
+          updateDirtyIndicator();
         } catch (err) {
-          console.error('クラウド読み込みエラー:', err);
-          setSyncStatus('error');
-          setSyncError(getFirestoreErrorMessage(err));
-          return false;
+          console.error('クラウド同期エラー:', err);
+          if (!silent) {
+            alert('クラウド同期に失敗しました。通信環境を確認してください。');
+          }
+        } finally {
+          setIsSyncing(false);
         }
       };
 
-      // Firebase 初期化エラー & 認証状態の監視
+      // クリッカーの自動加算タイマー（0.25秒刻みで滑らかに加算、ローカルストレージ保存）
+      useEffect(() => {
+        if (effectiveCps <= 0) return;
+        const interval = setInterval(() => {
+          setCosmosState(prev => {
+            const next = {
+              ...prev,
+              points: (prev.points || 0) + (effectiveCps * 0.25)
+            };
+            latestCosmosRef.current = next;
+            cosmosDirtyRef.current = true;
+            localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(next));
+            return next;
+          });
+        }, 250);
+        return () => clearInterval(interval);
+      }, [effectiveCps]);
+
+      // 1時間に1回の定期クラウド同期タイマー
+      useEffect(() => {
+        if (!user) return;
+        const hourlyTimer = setInterval(() => {
+          performCloudSync({ silent: true });
+        }, CLOUD_SYNC_INTERVAL_MS);
+
+        return () => clearInterval(hourlyTimer);
+      }, [user]);
+
+      const handleManualClickCosmos = (gainVp) => {
+        setCosmosState(prev => {
+          const next = {
+            ...prev,
+            points: (prev.points || 0) + gainVp
+          };
+          latestCosmosRef.current = next;
+          cosmosDirtyRef.current = true;
+          localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(next));
+          return next;
+        });
+        updateDirtyIndicator();
+      };
+
+      const handleBuyCosmosFacility = (facility) => {
+        const currentCount = (latestCosmosRef.current.facilities || {})[facility.id] || 0;
+        const cost = getFacilityCost(facility, currentCount);
+        if ((latestCosmosRef.current.points || 0) < cost) return;
+
+        const next = {
+          points: latestCosmosRef.current.points - cost,
+          facilities: {
+            ...latestCosmosRef.current.facilities,
+            [facility.id]: currentCount + 1
+          }
+        };
+        setCosmosState(next);
+        latestCosmosRef.current = next;
+        cosmosDirtyRef.current = true;
+        localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(next));
+        updateDirtyIndicator();
+      };
+
+      const applyLocalStreak = (nextStreak) => {
+        const normalized = normalizeStreakState(nextStreak);
+        setStreak(normalized);
+        latestStreakRef.current = normalized;
+        streakDirtyRef.current = true;
+        localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(normalized));
+        updateDirtyIndicator();
+      };
+
+      const applyLocalDecks = (nextDecks) => {
+        const normalizedDecks = normalizeDecksReviewState(nextDecks);
+        setDecks(normalizedDecks);
+        latestDecksRef.current = normalizedDecks;
+        localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(normalizedDecks));
+        return normalizedDecks;
+      };
+
+      // Firebase 認証状態の監視とログイン直後の初回読み込み
       useEffect(() => {
         let unsubscribe = null;
-
-        const handleFirebaseError = () => {
-          setFirebaseInitError(window.FirebaseBridgeError || 'Firebaseの初期化に失敗しました。');
-        };
 
         const initAuthListener = () => {
           const fb = window.FirebaseBridge;
           if (!fb) return;
-          setFirebaseInitError('');
 
           unsubscribe = fb.onAuthChange(async (currentUser) => {
             setUser(currentUser);
+            isCloudReadyRef.current = false;
+
             if (currentUser) {
-              const ok = await loadFromCloud(currentUser, { allowInitialUpload: true });
-              if (ok) {
-                setAuthModalOpen(false);
+              setAuthModalOpen(false);
+              setIsSyncing(true);
+              try {
+                const [cloudDecks, cloudStreak, cloudCosmos] = await Promise.all([
+                  fb.loadDecksFromCloud(currentUser.uid),
+                  fb.loadStreakFromCloud(currentUser.uid),
+                  fb.loadCosmosFromCloud(currentUser.uid)
+                ]);
+
+                let activeDecks = latestDecksRef.current;
+                if (Array.isArray(cloudDecks)) {
+                  activeDecks = applyLocalDecks(cloudDecks);
+                } else if (latestDecksRef.current.length > 0) {
+                  await fb.saveAllDecksToCloud(currentUser.uid, latestDecksRef.current);
+                }
+
+                if (cloudStreak) {
+                  const normCloud = normalizeStreakState(cloudStreak);
+                  const localCur = latestStreakRef.current;
+                  const merged = {
+                    current: Math.max(normCloud.current, localCur.current),
+                    best: Math.max(normCloud.best, localCur.best),
+                    lastStudyDate: [normCloud.lastStudyDate, localCur.lastStudyDate].filter(Boolean).sort().pop() || null
+                  };
+                  setStreak(merged);
+                  latestStreakRef.current = merged;
+                  localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(merged));
+                } else {
+                  const inferred = latestStreakRef.current.lastStudyDate
+                    ? latestStreakRef.current
+                    : inferStreakFromDecks(activeDecks);
+                  setStreak(inferred);
+                  latestStreakRef.current = inferred;
+                  localStorage.setItem('VOCAB_STREAK_V1', JSON.stringify(inferred));
+                  await fb.saveStreakToCloud(currentUser.uid, inferred);
+                }
+
+                if (cloudCosmos) {
+                  const normCloudCosmos = normalizeCosmosState(cloudCosmos);
+                  const localCosmos = latestCosmosRef.current;
+                  const mergedFacilities = createEmptyFacilities();
+                  COSMIC_FACILITIES.forEach(item => {
+                    mergedFacilities[item.id] = Math.max(
+                      normCloudCosmos.facilities[item.id] || 0,
+                      localCosmos.facilities[item.id] || 0
+                    );
+                  });
+                  const mergedCosmos = {
+                    points: Math.max(normCloudCosmos.points, localCosmos.points),
+                    facilities: mergedFacilities
+                  };
+                  setCosmosState(mergedCosmos);
+                  latestCosmosRef.current = mergedCosmos;
+                  localStorage.setItem('VOCAB_COSMOS_V2', JSON.stringify(mergedCosmos));
+                } else {
+                  await fb.saveCosmosToCloud(currentUser.uid, latestCosmosRef.current);
+                }
+
+                dirtyDeckIdsRef.current.clear();
+                deletedDeckIdsRef.current.clear();
+                streakDirtyRef.current = false;
+                cosmosDirtyRef.current = false;
+                setHasUnsyncedChanges(false);
+                setLastSyncedAt(Date.now());
+                isCloudReadyRef.current = true;
+              } catch (err) {
+                console.error('クラウド読み込みエラー:', err);
+              } finally {
+                setIsSyncing(false);
               }
-            } else {
-              isCloudLoadedRef.current = false;
-              setSyncStatus('idle');
-              setSyncError('');
             }
           });
         };
 
-        if (window.FirebaseBridgeError) {
-          handleFirebaseError();
-        } else if (window.FirebaseBridge) {
+        if (window.FirebaseBridge) {
           initAuthListener();
         } else {
           window.addEventListener('firebase-ready', initAuthListener, { once: true });
-          window.addEventListener('firebase-error', handleFirebaseError, { once: true });
         }
 
         return () => {
-          window.removeEventListener('firebase-ready', initAuthListener);
-          window.removeEventListener('firebase-error', handleFirebaseError);
           if (unsubscribe) unsubscribe();
         };
       }, []);
 
       const handleLogout = async () => {
         if (!window.FirebaseBridge) return;
-        if (confirm('ログアウトしますか？（クラウド上のデータは保持されます）')) {
+        const msg = hasUnsyncedChanges
+          ? '未同期の変更があります。ログアウト前に今すぐクラウド同期しますか？\n（「OK」で同期してログアウト、「キャンセル」で同期せずログアウト）'
+          : 'ログアウトしますか？（クラウド上のデータは保持されます）';
+
+        if (hasUnsyncedChanges) {
+          if (confirm(msg)) {
+            await performCloudSync({ silent: false });
+          }
           await window.FirebaseBridge.logout();
-          isCloudLoadedRef.current = false;
-          setSyncStatus('idle');
-          setSyncError('');
-          setAuthModalOpen(false);
+        } else {
+          if (confirm(msg)) {
+            await window.FirebaseBridge.logout();
+          }
         }
       };
 
-      // Calendar Hover Handlers
-      const handleCalendarMouseEnter = () => {
-        if (hoverCloseTimeoutRef.current) {
-          clearTimeout(hoverCloseTimeoutRef.current);
-          hoverCloseTimeoutRef.current = null;
-        }
-        setCalendarHovered(true);
-      };
-
-      const handleCalendarMouseLeave = () => {
-        hoverCloseTimeoutRef.current = setTimeout(() => {
-          setCalendarHovered(false);
-        }, 180);
-      };
-
-      // Active Deck Getter
       const activeDeck = useMemo(() => {
         return decks.find(d => d.id === activeDeckId) || null;
       }, [decks, activeDeckId]);
 
-      const handleGoHome = () => {
-        if (currentView === 'study' && typeof studyCommitBeforeLeaveRef.current === 'function') {
-          studyCommitBeforeLeaveRef.current();
-        }
-        setCurrentView('deck-list');
-        setActiveDeckId(null);
-      };
-
-      // Deck Handlers
       const handleSaveDeck = (deckData) => {
-        const baseDecks = latestDecksRef.current;
         let nextDecks;
+        let savedDeckId;
         if (deckData.id) {
-          nextDecks = baseDecks.map(d => d.id === deckData.id ? { ...d, ...deckData } : d);
+          savedDeckId = deckData.id;
+          nextDecks = latestDecksRef.current.map(d => d.id === deckData.id ? { ...d, ...deckData } : d);
         } else {
+          savedDeckId = 'deck_' + Date.now();
           const newDeck = {
             ...deckData,
-            id: 'deck_' + Date.now(),
+            id: savedDeckId,
             createdAt: Date.now(),
             cards: []
           };
-          nextDecks = [newDeck, ...baseDecks];
+          nextDecks = [newDeck, ...latestDecksRef.current];
         }
-        latestDecksRef.current = nextDecks;
-        setDecks(nextDecks);
-        syncToCloudExplicitly(nextDecks, latestHistoryRef.current);
+        applyLocalDecks(nextDecks);
+        dirtyDeckIdsRef.current.add(savedDeckId);
+        deletedDeckIdsRef.current.delete(savedDeckId);
+        updateDirtyIndicator();
+
         setDeckModalOpen(false);
         setEditingDeck(null);
       };
@@ -676,9 +1342,11 @@ const firebaseConfig = {
       const handleDeleteDeck = (deckId) => {
         if (confirm('このカードセットを削除してもよろしいですか？（含まれる単語も全て削除されます）')) {
           const nextDecks = latestDecksRef.current.filter(d => d.id !== deckId);
-          latestDecksRef.current = nextDecks;
-          setDecks(nextDecks);
-          syncToCloudExplicitly(nextDecks, latestHistoryRef.current);
+          applyLocalDecks(nextDecks);
+          dirtyDeckIdsRef.current.delete(deckId);
+          deletedDeckIdsRef.current.add(deckId);
+          updateDirtyIndicator();
+
           if (activeDeckId === deckId) {
             setActiveDeckId(null);
             setCurrentView('deck-list');
@@ -686,43 +1354,44 @@ const firebaseConfig = {
         }
       };
 
-      // 単語管理画面の確定・同期
-      const handleCommitCards = (updatedCards) => {
-        if (!activeDeckId) return null;
+      const handleCompleteCardEdit = (updatedCards) => {
+        if (!activeDeckId) return;
         const nextDecks = latestDecksRef.current.map(d =>
           d.id === activeDeckId ? { ...d, cards: updatedCards } : d
         );
-        latestDecksRef.current = nextDecks;
-        setDecks(nextDecks);
-        syncToCloudExplicitly(nextDecks, latestHistoryRef.current);
-        return nextDecks.find(d => d.id === activeDeckId) || null;
+        applyLocalDecks(nextDecks);
+        dirtyDeckIdsRef.current.add(activeDeckId);
+        updateDirtyIndicator();
+
+        setCurrentView('deck-list');
+        setActiveDeckId(null);
       };
 
-      // 学習結果の確定・同期
-      const handleCommitStudySession = (updatedCards, sessionStudiedCount) => {
-        let nextDecks = latestDecksRef.current;
-        if (activeDeckId && Array.isArray(updatedCards)) {
-          nextDecks = latestDecksRef.current.map(d =>
-            d.id === activeDeckId ? { ...d, cards: updatedCards } : d
-          );
-          latestDecksRef.current = nextDecks;
-          setDecks(nextDecks);
-        }
+      const handleSaveAndOpenStudySetup = (updatedCards) => {
+        if (!activeDeckId) return;
+        const nextDecks = latestDecksRef.current.map(d =>
+          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
+        );
+        const normalized = applyLocalDecks(nextDecks);
+        dirtyDeckIdsRef.current.add(activeDeckId);
+        updateDirtyIndicator();
 
-        let nextHistory = latestHistoryRef.current;
-        if (sessionStudiedCount > 0) {
-          const today = getTodayKey();
-          nextHistory = {
-            ...latestHistoryRef.current,
-            [today]: (latestHistoryRef.current[today] || 0) + sessionStudiedCount
-          };
-          latestHistoryRef.current = nextHistory;
-          setStudyHistory(nextHistory);
+        const updatedDeck = normalized.find(d => d.id === activeDeckId);
+        if (updatedDeck) {
+          setStudySetupModalDeck(updatedDeck);
         }
+      };
 
-        if ((activeDeckId && updatedCards) || sessionStudiedCount > 0) {
-          syncToCloudExplicitly(nextDecks, nextHistory);
-        }
+      const handleFinishStudy = (updatedCards) => {
+        if (!activeDeckId) return;
+        const nextDecks = latestDecksRef.current.map(d =>
+          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
+        );
+        applyLocalDecks(nextDecks);
+        dirtyDeckIdsRef.current.add(activeDeckId);
+
+        const nextStreak = advanceStreakOnStudy(latestStreakRef.current);
+        applyLocalStreak(nextStreak);
       };
 
       const handleStartStudyWithConfig = (filter, mode) => {
@@ -735,65 +1404,53 @@ const firebaseConfig = {
         setCurrentView('study');
       };
 
-      // Export Data as JSON
       const handleExportData = () => {
-        const exportObj = {
-          decks,
-          studyHistory
-        };
-        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportObj, null, 2));
+        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(decks, null, 2));
         const downloadAnchor = document.createElement('a');
         downloadAnchor.setAttribute("href", dataStr);
-        downloadAnchor.setAttribute("download", `vocab_master_backup_${getTodayKey()}.json`);
+        downloadAnchor.setAttribute("download", `vocab_master_backup_${getTodayDateStr()}.json`);
         document.body.appendChild(downloadAnchor);
         downloadAnchor.click();
         downloadAnchor.remove();
       };
 
-      // Import Data from JSON（復元と同時にクラウド同期）
       const handleImportData = (event) => {
         const file = event.target.files[0];
         if (!file) return;
         const reader = new FileReader();
-        reader.onload = async (e) => {
+        reader.onload = (e) => {
           try {
-            const parsed = JSON.parse(e.target.result);
-            let importedDecks = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.decks) ? parsed.decks : null);
-            if (!importedDecks) {
-              if (typeof parsed === 'object' && parsed !== null && parsed.title) {
-                importedDecks = [parsed];
+            let imported = JSON.parse(e.target.result);
+            if (!Array.isArray(imported)) {
+              if (typeof imported === 'object' && imported !== null) {
+                imported = [imported];
               } else {
                 alert('無効なデータ形式です。');
                 return;
               }
             }
 
-            let nextHistory = latestHistoryRef.current;
-            if (parsed?.studyHistory && typeof parsed.studyHistory === 'object') {
-              nextHistory = mergeStudyHistory(latestHistoryRef.current, parsed.studyHistory);
-              latestHistoryRef.current = nextHistory;
-              setStudyHistory(nextHistory);
-            }
-
-            const sanitizedImport = importedDecks.map((d, index) => {
-              const cardsRaw = Array.isArray(d.cards) ? d.cards : (Array.isArray(d.words) ? d.words : []);
+            const sanitizedImport = imported.map((d, index) => {
+              const cardsRaw = Array.isArray(d.cards)
+                ? d.cards
+                : (Array.isArray(d.c) ? d.c : (Array.isArray(d.words) ? d.words : []));
               return {
                 id: String(d.id || 'deck_imported_' + Date.now() + '_' + index),
-                title: String(d.title || d.name || '無題のデッキ'),
-                description: String(d.description || ''),
-                color: d.color || 'indigo',
-                createdAt: d.createdAt || Date.now(),
-                cards: cardsRaw.map((c, cIdx) => ({
-                  id: String(c.id || 'card_' + Date.now() + '_' + cIdx),
-                  word: String(c.word || c.english || c.term || ''),
-                  meaning: String(c.meaning || c.japanese || c.definition || ''),
-                  partOfSpeech: String(c.partOfSpeech || c.pos || ''),
-                  example: String(c.example || ''),
-                  exampleMeaning: String(c.exampleMeaning || c.example_meaning || ''),
-                  mastered: !!c.mastered,
-                  reviewInterval: c.reviewInterval || (c.mastered ? 1 : 0),
-                  lastReviewedDate: c.lastReviewedDate || '',
-                  nextReviewDate: c.nextReviewDate || ''
+                title: String(d.title || d.t || d.name || '無題のデッキ'),
+                description: String(d.description || d.d || ''),
+                color: d.color || d.cl || 'indigo',
+                createdAt: d.createdAt || d.ca || Date.now(),
+                cards: cardsRaw.map((c, cIdx) => normalizeCardReviewState({
+                  id: String(c.id || c.i || 'card_' + Date.now() + '_' + cIdx),
+                  word: String(c.word || c.w || c.english || c.term || ''),
+                  meaning: String(c.meaning || c.m || c.japanese || c.definition || ''),
+                  partOfSpeech: String(c.partOfSpeech || c.p || c.pos || ''),
+                  example: String(c.example || c.e || ''),
+                  exampleMeaning: String(c.exampleMeaning || c.em || c.example_meaning || ''),
+                  mastered: Boolean(c.mastered ?? c.ms),
+                  reviewInterval: typeof (c.reviewInterval ?? c.ri) === 'number' ? (c.reviewInterval ?? c.ri) : undefined,
+                  lastReviewedDate: (c.lastReviewedDate ?? c.lr) || undefined,
+                  nextReviewDate: (c.nextReviewDate ?? c.nr) || undefined
                 }))
               };
             });
@@ -812,6 +1469,8 @@ const firebaseConfig = {
             };
 
             const importedDeckMap = new Map(sanitizedImport.map(d => [d.id, d]));
+            const affectedDeckIds = sanitizedImport.map(d => d.id);
+
             const updatedDecks = latestDecksRef.current.map(prevDeck => {
               if (importedDeckMap.has(prevDeck.id)) {
                 const importedDeck = importedDeckMap.get(prevDeck.id);
@@ -824,21 +1483,17 @@ const firebaseConfig = {
               }
               return prevDeck;
             });
+
             const nextDecks = [...updatedDecks, ...Array.from(importedDeckMap.values())];
+            applyLocalDecks(nextDecks);
 
-            latestDecksRef.current = nextDecks;
-            setDecks(nextDecks);
+            affectedDeckIds.forEach(id => {
+              dirtyDeckIdsRef.current.add(id);
+              deletedDeckIdsRef.current.delete(id);
+            });
+            updateDirtyIndicator();
 
-            const activeUser = user || window.FirebaseBridge?.auth?.currentUser;
-            if (activeUser && window.FirebaseBridge) {
-              const ok = await syncToCloudExplicitly(nextDecks, nextHistory);
-              alert(ok
-                ? 'データを読み込み・クラウドへ同期しました！'
-                : 'データをローカルに読み込みましたが、クラウド同期に失敗しました。アカウント設定画面でエラー内容を確認してください。'
-              );
-            } else {
-              alert('データを正常に読み込み・統合しました！（未ログインのためローカルのみ保存）');
-            }
+            alert('データを正常に読み込み・統合しました！（クラウド反映は1時間毎または右上の「手動同期」で行えます）');
           } catch (err) {
             console.error(err);
             alert('JSONファイルのパースに失敗しました。');
@@ -850,13 +1505,18 @@ const firebaseConfig = {
 
       const handleResetData = () => {
         if (confirm('全てのデッキを初期状態にリセットしますか？現在の追加データは上書きされます。')) {
-          latestDecksRef.current = DEFAULT_DECKS;
-          setDecks(DEFAULT_DECKS);
-          syncToCloudExplicitly(DEFAULT_DECKS, latestHistoryRef.current);
+          const prevIds = latestDecksRef.current.map(d => d.id);
+          applyLocalDecks(DEFAULT_DECKS);
+          prevIds.forEach(id => {
+            dirtyDeckIdsRef.current.delete(id);
+            deletedDeckIdsRef.current.add(id);
+          });
+          updateDirtyIndicator();
         }
       };
 
-      const todayStudiedCount = studyHistory[getTodayKey()] || 0;
+      const studiedToday = streak.lastStudyDate === getTodayDateStr();
+      const totalFacilitiesCount = Object.values(cosmosState.facilities || {}).reduce((a, b) => a + (b || 0), 0);
 
       return (
         <div className="min-h-screen flex flex-col">
@@ -864,8 +1524,8 @@ const firebaseConfig = {
           <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
             <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
               <div
-                className="flex items-center space-x-2 cursor-pointer select-none shrink-0"
-                onClick={handleGoHome}
+                className="flex items-center space-x-2.5 cursor-pointer select-none shrink-0"
+                onClick={() => { setCurrentView('deck-list'); setActiveDeckId(null); }}
               >
                 <img src="icon.ico" alt="VocabMaster Logo" className="w-10 h-10 rounded-xl object-cover shadow-md" />
                 <div>
@@ -875,46 +1535,20 @@ const firebaseConfig = {
               </div>
 
               {/* Header Right Actions */}
-              <div className="flex items-center space-x-2">
-                {/* カレンダーボタン */}
-                <div
-                  className="relative"
-                  onMouseEnter={handleCalendarMouseEnter}
-                  onMouseLeave={handleCalendarMouseLeave}
+              <div className="flex items-center space-x-1.5 sm:space-x-2">
+                {/* Mini-game「語彙宇宙」Quick Button */}
+                <button
+                  onClick={() => setClickerOpen(true)}
+                  className="px-2.5 py-1.5 text-xs font-bold text-indigo-100 bg-slate-900 hover:bg-indigo-950 border border-indigo-500/40 rounded-lg transition-colors flex items-center space-x-1.5 shadow-sm"
+                  title="語彙宇宙：言語惑星『Vocab-54』の開発"
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCalendarHovered(false);
-                      setCalendarStatsModalOpen(true);
-                    }}
-                    className="px-3 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 border border-slate-200/80 rounded-xl transition flex items-center space-x-1.5"
-                    title="カーソルを合わせてカレンダー表示 / クリックで学習統計を表示"
-                  >
-                    <IconCalendar />
-                    <span>カレンダー</span>
-                    {todayStudiedCount > 0 && (
-                      <span className="px-1.5 py-0.5 text-[10px] font-extrabold bg-emerald-500 text-white rounded-full leading-none">
-                        {todayStudiedCount}枚
-                      </span>
-                    )}
-                  </button>
-
-                  {calendarHovered && !calendarStatsModalOpen && (
-                    <div
-                      className="fixed sm:absolute right-2 sm:right-0 top-16 sm:top-full sm:mt-2 z-50 w-[calc(100vw-1rem)] max-w-[460px] sm:w-[460px] bg-white rounded-3xl shadow-2xl border border-slate-200/90 p-2 animate-fadeIn"
-                      onMouseEnter={handleCalendarMouseEnter}
-                      onMouseLeave={handleCalendarMouseLeave}
-                    >
-                      <MonthCalendarGrid
-                        studyHistory={studyHistory}
-                        viewDate={hoverCalendarDate}
-                        onPrevMonth={() => setHoverCalendarDate(prev => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))}
-                        onNextMonth={() => setHoverCalendarDate(prev => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))}
-                      />
-                    </div>
-                  )}
-                </div>
+                  <span>🪐</span>
+                  <span className="hidden md:inline text-indigo-200">語彙宇宙</span>
+                  <span className="text-amber-300">{formatNumber(cosmosState.points || 0, 1)} VP</span>
+                  <span className="hidden lg:inline text-[10px] text-cyan-300 font-semibold">
+                    (+{formatNumber(effectiveCps, 1)}/s)
+                  </span>
+                </button>
 
                 <button
                   onClick={handleExportData}
@@ -932,27 +1566,42 @@ const firebaseConfig = {
 
                 <div className="h-5 w-px bg-slate-200 mx-0.5" />
 
-                {/* アカウントアイコンボタン */}
-                <button
-                  onClick={() => setAuthModalOpen(true)}
-                  className="relative w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-200 flex items-center justify-center transition shadow-sm overflow-hidden"
-                  title={user ? `アカウント設定 (${user.email})` : 'アカウント・クラウド同期'}
-                >
-                  {profileIcon.startsWith('data:image') ? (
-                    <img src={profileIcon} alt="User Icon" className="w-full h-full object-cover" />
-                  ) : (
-                    <span className="text-lg leading-none">{profileIcon}</span>
-                  )}
-                  {(user || firebaseInitError) && (
-                    <span
-                      className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white ${
-                        firebaseInitError || syncStatus === 'error' ? 'bg-rose-500' :
-                        syncStatus === 'saving' || syncStatus === 'loading' ? 'bg-amber-400' :
-                        'bg-emerald-500'
+                {/* Manual Sync & Cloud Login / Logout */}
+                {user ? (
+                  <div className="flex items-center space-x-1.5">
+                    <button
+                      onClick={() => performCloudSync({ forceAll: true, silent: false })}
+                      disabled={isSyncing}
+                      className={`px-2.5 py-1.5 text-xs font-bold rounded-lg transition flex items-center space-x-1 shadow-sm ${
+                        hasUnsyncedChanges
+                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                       }`}
-                    />
-                  )}
-                </button>
+                      title={`クラウド手動同期（自動同期は1時間毎 / 最終同期: ${formatTimeHM(lastSyncedAt)}）`}
+                    >
+                      <IconCloud />
+                      <span>{isSyncing ? '同期中...' : '手動同期'}</span>
+                      {hasUnsyncedChanges && !isSyncing && (
+                        <span className="w-2 h-2 rounded-full bg-amber-300" title="未同期データあり" />
+                      )}
+                    </button>
+                    <button
+                      onClick={handleLogout}
+                      className="px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition"
+                      title="ログアウト"
+                    >
+                      ログアウト
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setAuthModalOpen(true)}
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-500 rounded-lg shadow-sm transition flex items-center space-x-1.5"
+                  >
+                    <IconMail />
+                    <span>ログイン / 登録</span>
+                  </button>
+                )}
               </div>
             </div>
           </header>
@@ -962,6 +1611,15 @@ const firebaseConfig = {
             {currentView === 'deck-list' && (
               <DeckListView
                 decks={decks}
+                streak={streak}
+                studiedToday={studiedToday}
+                totalMasteredWords={totalMasteredWords}
+                baseFacilityCps={baseFacilityCps}
+                vocabMultiplier={vocabMultiplier}
+                effectiveCps={effectiveCps}
+                points={cosmosState.points || 0}
+                totalFacilitiesCount={totalFacilitiesCount}
+                onOpenClicker={() => setClickerOpen(true)}
                 onOpenStudySetup={(deck) => setStudySetupModalDeck(deck)}
                 onSelectManageDeck={(deckId) => {
                   setActiveDeckId(deckId);
@@ -976,48 +1634,49 @@ const firebaseConfig = {
 
             {currentView === 'card-manage' && activeDeck && (
               <CardManageView
+                key={activeDeck.id}
                 deck={activeDeck}
-                onBack={() => setCurrentView('deck-list')}
-                onCommitCards={handleCommitCards}
-                onOpenStudySetup={(targetDeck) => setStudySetupModalDeck(targetDeck || activeDeck)}
+                onBack={() => { setCurrentView('deck-list'); setActiveDeckId(null); }}
+                onCompleteEdit={handleCompleteCardEdit}
+                onSaveAndOpenStudySetup={handleSaveAndOpenStudySetup}
               />
             )}
 
             {currentView === 'study' && activeDeck && (
               <StudyView
+                key={`${activeDeck.id}_${studyFilter}_${studyMode}`}
                 deck={activeDeck}
                 studyFilter={studyFilter}
                 studyMode={studyMode}
-                onBack={() => setCurrentView('deck-list')}
-                onCommitStudySession={handleCommitStudySession}
-                commitRef={studyCommitBeforeLeaveRef}
+                onBack={() => { setCurrentView('deck-list'); setActiveDeckId(null); }}
+                onFinishStudy={handleFinishStudy}
               />
             )}
           </main>
 
-          {/* Modal: Calendar & Learning Stats */}
-          {calendarStatsModalOpen && (
-            <CalendarStatsModal
-              decks={decks}
-              studyHistory={studyHistory}
-              onClose={() => setCalendarStatsModalOpen(false)}
+          {/* Modal: Mini-game「語彙宇宙」 */}
+          {clickerOpen && (
+            <CosmicClickerModal
+              streakDays={streak.current}
+              totalMasteredWords={totalMasteredWords}
+              baseFacilityCps={baseFacilityCps}
+              vocabMultiplier={vocabMultiplier}
+              effectiveCps={effectiveCps}
+              cosmosState={cosmosState}
+              isLoggedIn={Boolean(user)}
+              isSyncing={isSyncing}
+              lastSyncedAt={lastSyncedAt}
+              hasUnsyncedCosmos={cosmosDirtyRef.current}
+              onManualClick={handleManualClickCosmos}
+              onBuyFacility={handleBuyCosmosFacility}
+              onManualSync={() => performCloudSync({ forceAll: true, silent: false })}
+              onClose={() => setClickerOpen(false)}
             />
           )}
 
-          {/* Modal: Account & Profile Icon */}
+          {/* Modal: Email Login / Register */}
           {authModalOpen && (
-            <AuthModal
-              user={user}
-              syncStatus={syncStatus}
-              syncError={syncError}
-              firebaseInitError={firebaseInitError}
-              profileIcon={profileIcon}
-              onChangeProfileIcon={setProfileIcon}
-              onManualUpload={() => syncToCloudExplicitly(latestDecksRef.current, latestHistoryRef.current, { force: true })}
-              onManualReload={() => user && loadFromCloud(user, { allowInitialUpload: false })}
-              onLogout={handleLogout}
-              onClose={() => setAuthModalOpen(false)}
-            />
+            <AuthModal onClose={() => setAuthModalOpen(false)} />
           )}
 
           {/* Modal: Create/Edit Deck */}
@@ -1048,192 +1707,8 @@ const firebaseConfig = {
       );
     }
 
-    // --- MODAL: CALENDAR & LEARNING STATS ---
-    function CalendarStatsModal({ decks, studyHistory, onClose }) {
-      const [modalViewDate, setModalViewDate] = useState(() => new Date());
-
-      const stats = useMemo(() => {
-        const today = getTodayKey();
-        const todayCount = Number(studyHistory[today] || 0);
-
-        let totalStudiedCards = 0;
-        let activeDaysCount = 0;
-        Object.values(studyHistory).forEach((val) => {
-          const n = Number(val || 0);
-          if (n > 0) {
-            totalStudiedCards += n;
-            activeDaysCount += 1;
-          }
-        });
-
-        const y = modalViewDate.getFullYear();
-        const m = String(modalViewDate.getMonth() + 1).padStart(2, '0');
-        const monthPrefix = `${y}-${m}-`;
-        let monthStudiedCards = 0;
-        let monthActiveDays = 0;
-        Object.entries(studyHistory).forEach(([dateKey, val]) => {
-          if (dateKey.startsWith(monthPrefix)) {
-            const n = Number(val || 0);
-            if (n > 0) {
-              monthStudiedCards += n;
-              monthActiveDays += 1;
-            }
-          }
-        });
-
-        let streak = 0;
-        let checkDate = today;
-        if ((studyHistory[today] || 0) === 0) {
-          checkDate = addDaysToDateKey(today, -1);
-        }
-        while ((studyHistory[checkDate] || 0) > 0) {
-          streak += 1;
-          checkDate = addDaysToDateKey(checkDate, -1);
-        }
-
-        let totalWords = 0;
-        let masteredWords = 0;
-        let dueReviewWords = 0;
-        decks.forEach((d) => {
-          const cards = Array.isArray(d.cards) ? d.cards : [];
-          totalWords += cards.length;
-          cards.forEach((c) => {
-            if (c?.mastered) {
-              masteredWords += 1;
-              if (!c.nextReviewDate || c.nextReviewDate <= today) {
-                dueReviewWords += 1;
-              }
-            }
-          });
-        });
-
-        const masteryRate = totalWords > 0 ? Math.round((masteredWords / totalWords) * 100) : 0;
-
-        return {
-          todayCount,
-          totalStudiedCards,
-          activeDaysCount,
-          monthStudiedCards,
-          monthActiveDays,
-          streak,
-          totalWords,
-          masteredWords,
-          unmasteredWords: totalWords - masteredWords,
-          dueReviewWords,
-          masteryRate
-        };
-      }, [decks, studyHistory, modalViewDate]);
-
-      return (
-        <div
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-          onClick={onClose}
-        >
-          <div
-            className="bg-white rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-100 space-y-5 max-h-[92vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center space-x-2">
-                <span className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center">
-                  <IconCalendar />
-                </span>
-                <div>
-                  <h3 className="font-bold text-lg text-slate-800 leading-tight">学習カレンダー＆統計レポート</h3>
-                  <p className="text-xs text-slate-500">日々の学習記録と単語の習得状況</p>
-                </div>
-              </div>
-              <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition">
-                <IconX />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-3 text-center">
-                <span className="text-[11px] font-bold text-amber-700 block">🔥 連続学習</span>
-                <span className="text-xl sm:text-2xl font-black text-slate-800 mt-0.5 block">
-                  {stats.streak}<span className="text-xs font-bold text-slate-500 ml-0.5">日</span>
-                </span>
-              </div>
-
-              <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-2xl p-3 text-center">
-                <span className="text-[11px] font-bold text-emerald-700 block">📅 今日の学習</span>
-                <span className="text-xl sm:text-2xl font-black text-slate-800 mt-0.5 block">
-                  {stats.todayCount}<span className="text-xs font-bold text-slate-500 ml-0.5">枚</span>
-                </span>
-              </div>
-
-              <div className="bg-sky-50/70 border border-sky-200/80 rounded-2xl p-3 text-center">
-                <span className="text-[11px] font-bold text-sky-700 block">📆 {modalViewDate.getMonth() + 1}月の合計</span>
-                <span className="text-xl sm:text-2xl font-black text-slate-800 mt-0.5 block">
-                  {stats.monthStudiedCards}<span className="text-xs font-bold text-slate-500 ml-0.5">枚</span>
-                </span>
-              </div>
-
-              <div className="bg-indigo-50/70 border border-indigo-200/80 rounded-2xl p-3 text-center">
-                <span className="text-[11px] font-bold text-indigo-700 block">🏆 累計学習数</span>
-                <span className="text-xl sm:text-2xl font-black text-slate-800 mt-0.5 block">
-                  {stats.totalStudiedCards}<span className="text-xs font-bold text-slate-500 ml-0.5">枚</span>
-                </span>
-              </div>
-            </div>
-
-            <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-700">📚 全体の単語習得状況</span>
-                <span className="text-xs font-extrabold text-brand-600">
-                  習得率 {stats.masteryRate}% （{stats.masteredWords} / {stats.totalWords} 語）
-                </span>
-              </div>
-
-              <div className="w-full h-3 bg-slate-200 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-emerald-500 to-brand-500 transition-all duration-500"
-                  style={{ width: `${stats.masteryRate}%` }}
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 pt-1 text-center text-xs">
-                <div className="bg-white rounded-xl py-2 px-2 border border-slate-200/70">
-                  <span className="text-slate-400 block text-[11px]">習得済み</span>
-                  <span className="font-extrabold text-emerald-600 text-sm">{stats.masteredWords} 語</span>
-                </div>
-                <div className="bg-white rounded-xl py-2 px-2 border border-slate-200/70">
-                  <span className="text-slate-400 block text-[11px]">未習得</span>
-                  <span className="font-extrabold text-amber-600 text-sm">{stats.unmasteredWords} 語</span>
-                </div>
-                <div className="bg-white rounded-xl py-2 px-2 border border-slate-200/70">
-                  <span className="text-slate-400 block text-[11px]">本日の復習対象</span>
-                  <span className="font-extrabold text-indigo-600 text-sm">{stats.dueReviewWords} 語</span>
-                </div>
-              </div>
-            </div>
-
-            <MonthCalendarGrid
-              studyHistory={studyHistory}
-              viewDate={modalViewDate}
-              onPrevMonth={() => setModalViewDate(prev => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))}
-              onNextMonth={() => setModalViewDate(prev => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))}
-            />
-
-            <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
-              <span>総学習日数: {stats.activeDaysCount}日（今月: {stats.monthActiveDays}日）</span>
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-semibold rounded-xl transition"
-              >
-                閉じる
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    // --- MODAL: ACCOUNT & PROFILE ICON ---
-    function AuthModal({ user, syncStatus, syncError, firebaseInitError, profileIcon, onChangeProfileIcon, onManualUpload, onManualReload, onLogout, onClose }) {
-      const isFileProtocol = window.location.protocol === 'file:';
+    // --- MODAL: EMAIL AUTH ---
+    function AuthModal({ onClose }) {
       const [mode, setMode] = useState('login');
       const [email, setEmail] = useState('');
       const [password, setPassword] = useState('');
@@ -1241,26 +1716,13 @@ const firebaseConfig = {
       const [errorMsg, setErrorMsg] = useState('');
       const [infoMsg, setInfoMsg] = useState('');
 
-      const PRESET_ICONS = ['🎓', '📚', '🚀', '🌟', '🦊', '🐱', '🐶', '🦉', '🍀', '🔥'];
-
-      const handleIconUpload = (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          onChangeProfileIcon(ev.target.result);
-        };
-        reader.readAsDataURL(file);
-        e.target.value = '';
-      };
-
       const handleSubmit = async (e) => {
         e.preventDefault();
         setErrorMsg('');
         setInfoMsg('');
 
         if (!window.FirebaseBridge) {
-          setErrorMsg(firebaseInitError || 'Firebaseがまだ読み込まれていません。少し待ってから再度お試しください。');
+          setErrorMsg('Firebaseがまだ読み込まれていません。少し待ってから再度お試しください。');
           return;
         }
 
@@ -1282,10 +1744,6 @@ const firebaseConfig = {
       const handleResetPassword = async () => {
         setErrorMsg('');
         setInfoMsg('');
-        if (!window.FirebaseBridge) {
-          setErrorMsg(firebaseInitError || 'Firebaseがまだ読み込まれていません。');
-          return;
-        }
         if (!email.trim()) {
           setErrorMsg('パスワード再設定メールを送るには、先にメールアドレスを入力してください。');
           return;
@@ -1304,224 +1762,194 @@ const firebaseConfig = {
 
       return (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-5 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-5">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <div className="flex items-center space-x-2">
-                <IconUser />
-                <h3 className="font-bold text-lg text-slate-800">アカウント設定</h3>
+              <div className="flex items-center space-x-2 text-brand-600">
+                <IconCloud />
+                <h3 className="font-bold text-lg text-slate-800">クラウド同期アカウント</h3>
               </div>
               <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600"><IconX /></button>
             </div>
 
-            {/* アイコンカスタマイズ */}
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-700">プロフィールアイコン</span>
-                <label className="text-xs font-semibold text-brand-600 hover:underline cursor-pointer">
-                  画像をアップロード
-                  <input type="file" accept="image/*" onChange={handleIconUpload} className="hidden" />
-                </label>
-              </div>
-
-              <div className="flex items-center space-x-3">
-                <div className="w-12 h-12 rounded-full bg-white border-2 border-brand-500 flex items-center justify-center overflow-hidden shrink-0 shadow-sm">
-                  {profileIcon.startsWith('data:image') ? (
-                    <img src={profileIcon} alt="Selected Icon" className="w-full h-full object-cover" />
-                  ) : (
-                    <span className="text-2xl">{profileIcon}</span>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {PRESET_ICONS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => onChangeProfileIcon(emoji)}
-                      className={`w-8 h-8 rounded-lg text-base flex items-center justify-center transition ${
-                        profileIcon === emoji ? 'bg-brand-100 ring-2 ring-brand-500' : 'bg-white hover:bg-slate-100 border border-slate-200'
-                      }`}
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
-              </div>
+            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => { setMode('login'); setErrorMsg(''); setInfoMsg(''); }}
+                className={`py-2 text-xs font-bold rounded-lg transition ${
+                  mode === 'login' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                ログイン
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMode('register'); setErrorMsg(''); setInfoMsg(''); }}
+                className={`py-2 text-xs font-bold rounded-lg transition ${
+                  mode === 'register' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                新規登録
+              </button>
             </div>
 
-            {isFileProtocol && (
-              <div className="p-3 bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl font-medium">
-                現在はローカルファイル（file://）で開いています。クラウド同期を使うには Live Server や GitHub Pages など http:// または https:// 環境から開いてください。
+            {errorMsg && (
+              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl font-medium">
+                {errorMsg}
               </div>
             )}
 
-            {firebaseInitError && (
-              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl font-medium break-words">
-                {firebaseInitError}
+            {infoMsg && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-xl font-medium">
+                {infoMsg}
               </div>
             )}
 
-            {user ? (
-              <div className="space-y-4">
-                <div className={`p-4 rounded-2xl border space-y-2 ${
-                  syncStatus === 'error' ? 'bg-rose-50/70 border-rose-200' :
-                  syncStatus === 'saving' || syncStatus === 'loading' ? 'bg-amber-50/70 border-amber-200' :
-                  'bg-emerald-50/70 border-emerald-200'
-                }`}>
-                  <div className="flex items-center justify-between">
-                    <span className={`text-xs font-bold flex items-center space-x-1 ${
-                      syncStatus === 'error' ? 'text-rose-800' :
-                      syncStatus === 'saving' || syncStatus === 'loading' ? 'text-amber-800' :
-                      'text-emerald-800'
-                    }`}>
-                      <IconCloud />
-                      <span>{syncStatus === 'error' ? 'クラウド同期エラー' : 'クラウド同期有効'}</span>
-                    </span>
-                    <span className={`text-xs font-semibold ${
-                      syncStatus === 'error' ? 'text-rose-600' :
-                      syncStatus === 'saving' || syncStatus === 'loading' ? 'text-amber-600' :
-                      'text-emerald-600'
-                    }`}>
-                      {syncStatus === 'loading' && '読込中...'}
-                      {syncStatus === 'saving' && '同期中...'}
-                      {syncStatus === 'saved' && '同期済み'}
-                      {syncStatus === 'error' && 'エラー'}
-                      {syncStatus === 'idle' && '待機中'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-600 break-all">{user.email}</p>
-                  {syncError && (
-                    <p className="text-xs text-rose-700 font-medium bg-white/80 p-2 rounded-lg border border-rose-200/80 break-words">
-                      {syncError}
-                    </p>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={onManualUpload}
-                    disabled={syncStatus === 'saving' || syncStatus === 'loading'}
-                    className="py-2 text-xs font-bold text-brand-700 bg-brand-50 hover:bg-brand-100 disabled:opacity-50 border border-brand-200 rounded-xl transition"
-                  >
-                    今すぐクラウドへ送信
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onManualReload}
-                    disabled={syncStatus === 'saving' || syncStatus === 'loading'}
-                    className="py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 rounded-xl transition"
-                  >
-                    クラウドから再読込
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={onLogout}
-                  className="w-full py-2.5 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition"
-                >
-                  ログアウト
-                </button>
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">メールアドレス</label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="example@email.com"
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  required
+                />
               </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl">
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  パスワード {mode === 'register' && <span className="text-slate-400 font-normal">（6文字以上）</span>}
+                </label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  minLength={6}
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  required
+                />
+              </div>
+
+              {mode === 'login' && (
+                <div className="text-right">
                   <button
                     type="button"
-                    onClick={() => { setMode('login'); setErrorMsg(''); setInfoMsg(''); }}
-                    className={`py-2 text-xs font-bold rounded-lg transition ${
-                      mode === 'login' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-                    }`}
-                  >
-                    ログイン
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setMode('register'); setErrorMsg(''); setInfoMsg(''); }}
-                    className={`py-2 text-xs font-bold rounded-lg transition ${
-                      mode === 'register' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-                    }`}
-                  >
-                    新規登録
-                  </button>
-                </div>
-
-                {errorMsg && (
-                  <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl font-medium">
-                    {errorMsg}
-                  </div>
-                )}
-
-                {infoMsg && (
-                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-xl font-medium">
-                    {infoMsg}
-                  </div>
-                )}
-
-                <form onSubmit={handleSubmit} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">メールアドレス</label>
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="example@email.com"
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      パスワード {mode === 'register' && <span className="text-slate-400 font-normal">（6文字以上）</span>}
-                    </label>
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      minLength={6}
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                      required
-                    />
-                  </div>
-
-                  {mode === 'login' && (
-                    <div className="text-right">
-                      <button
-                        type="button"
-                        onClick={handleResetPassword}
-                        disabled={loading}
-                        className="text-xs text-brand-600 hover:underline font-medium"
-                      >
-                        パスワードを忘れた場合
-                      </button>
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
+                    onClick={handleResetPassword}
                     disabled={loading}
-                    className="w-full py-2.5 text-sm font-bold text-white bg-brand-600 hover:bg-brand-500 disabled:bg-slate-300 rounded-xl shadow transition"
+                    className="text-xs text-brand-600 hover:underline font-medium"
                   >
-                    {loading ? '処理中...' : (mode === 'login' ? 'ログインして同期する' : 'アカウントを作成して同期する')}
+                    パスワードを忘れた場合
                   </button>
-                </form>
-              </>
-            )}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 text-sm font-bold text-white bg-brand-600 hover:bg-brand-500 disabled:bg-slate-300 rounded-xl shadow transition"
+              >
+                {loading ? '処理中...' : (mode === 'login' ? 'ログインして同期する' : 'アカウントを作成して同期する')}
+              </button>
+            </form>
+
+            <p className="text-[11px] text-slate-400 text-center">
+              クラウド同期は1時間に1回の自動同期、または「手動同期」ボタンで行われます。
+            </p>
           </div>
         </div>
       );
     }
 
     // --- DECK LIST VIEW ---
-    function DeckListView({ decks, onOpenStudySetup, onSelectManageDeck, onNewDeck, onEditDeck, onDeleteDeck, onResetData }) {
+    function DeckListView({
+      decks,
+      streak,
+      studiedToday,
+      totalMasteredWords,
+      baseFacilityCps,
+      vocabMultiplier,
+      effectiveCps,
+      points,
+      totalFacilitiesCount,
+      onOpenClicker,
+      onOpenStudySetup,
+      onSelectManageDeck,
+      onNewDeck,
+      onEditDeck,
+      onDeleteDeck,
+      onResetData
+    }) {
       return (
         <div className="space-y-6">
+          {/* Streak, Mastered Total & Mini-game「語彙宇宙」Stats Bar */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* 連続学習日数（ストリーク） */}
+            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex items-center justify-between">
+              <div>
+                <span className="text-xs font-bold text-slate-500 block">連続学習日数</span>
+                <div className="flex items-baseline space-x-1.5 mt-0.5">
+                  <span className="text-2xl font-black text-slate-800">{streak.current}</span>
+                  <span className="text-xs font-bold text-slate-500">日連続</span>
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  {studiedToday ? '✅ 今日の学習達成済み' : '💡 学習して連続記録を伸ばそう'}（最長 {streak.best}日）
+                </span>
+              </div>
+              <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-2xl ${
+                streak.current > 0 ? 'bg-orange-50 text-orange-500' : 'bg-slate-100 text-slate-400'
+              }`}>
+                🔥
+              </div>
+            </div>
+
+            {/* 学習済単語の総数（語彙宇宙の倍率の要） */}
+            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex items-center justify-between">
+              <div>
+                <span className="text-xs font-bold text-slate-500 block">学習済単語の総数</span>
+                <div className="flex items-baseline space-x-1.5 mt-0.5">
+                  <span className="text-2xl font-black text-emerald-600">{totalMasteredWords.toLocaleString()}</span>
+                  <span className="text-xs font-bold text-slate-500">単語</span>
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  語彙宇宙の生産倍率: <strong className="text-indigo-600">×{vocabMultiplier.toFixed(2)}</strong>
+                </span>
+              </div>
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl">
+                📚
+              </div>
+            </div>
+
+            {/* ミニゲーム「語彙宇宙：言語惑星『Vocab-54』の開発」入口 */}
+            <button
+              type="button"
+              onClick={onOpenClicker}
+              className="cosmic-panel text-white rounded-2xl p-4 border border-indigo-400/40 shadow-sm hover:shadow-md hover:brightness-110 transition flex items-center justify-between text-left"
+            >
+              <div>
+                <span className="text-xs font-bold text-cyan-200 block">
+                  語彙宇宙｜Vocab-54（施設 {totalFacilitiesCount}基 ▶）
+                </span>
+                <div className="flex items-baseline space-x-1.5 mt-0.5">
+                  <span className="text-2xl font-black text-amber-300">{formatNumber(points, 1)}</span>
+                  <span className="text-xs font-bold text-indigo-200">VP</span>
+                </div>
+                <span className="text-[11px] text-indigo-200">
+                  +{formatNumber(effectiveCps, 1)}/秒（基礎 {formatNumber(baseFacilityCps, 1)} × {vocabMultiplier.toFixed(2)}倍）
+                </span>
+              </div>
+              <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-2xl shrink-0">
+                🪐
+              </div>
+            </button>
+          </div>
+
+          {/* Top Banner */}
           <div className="bg-gradient-to-r from-slate-800 to-indigo-900 rounded-2xl p-6 text-white shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/30 text-indigo-200 mb-2 border border-indigo-400/30">
-                <IconSparkles /> <span className="ml-1">スマート暗記システム</span>
+                <IconSparkles /> <span className="ml-1">忘却曲線スマート暗記システム</span>
               </span>
               <h2 className="text-2xl font-bold">単語カードデッキ一覧</h2>
               <p className="text-slate-300 text-sm mt-1">
@@ -1537,11 +1965,13 @@ const firebaseConfig = {
             </button>
           </div>
 
+          {/* Decks Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {decks.map(deck => {
               const cardList = Array.isArray(deck.cards) ? deck.cards : [];
               const total = cardList.length;
               const mastered = cardList.filter(c => c && c.mastered).length;
+              const dueCount = cardList.filter(isCardDueForReview).length;
               const percent = total > 0 ? Math.round((mastered / total) * 100) : 0;
               const theme = getDeckTheme(deck.color);
 
@@ -1555,9 +1985,16 @@ const firebaseConfig = {
                   <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
                     <div>
                       <div className="flex items-start justify-between">
-                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${theme.lightClass}`} style={theme.lightStyle}>
-                          {total} 単語
-                        </span>
+                        <div className="flex items-center space-x-1.5 flex-wrap gap-y-1">
+                          <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${theme.lightClass}`} style={theme.lightStyle}>
+                            {total} 単語
+                          </span>
+                          {dueCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              復習時期 {dueCount}件
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center space-x-1">
                           <button
                             onClick={() => onEditDeck(deck)}
@@ -1626,7 +2063,7 @@ const firebaseConfig = {
               onClick={onResetData}
               className="text-xs text-slate-400 hover:text-slate-600 underline"
             >
-              初期デッキ状態にリセットする
+              初期状態にリセットする
             </button>
           </div>
         </div>
@@ -1634,27 +2071,15 @@ const firebaseConfig = {
     }
 
     // --- CARD MANAGE VIEW ---
-    function CardManageView({ deck, onBack, onCommitCards, onOpenStudySetup }) {
-      const [draftCards, setDraftCards] = useState(() => (Array.isArray(deck.cards) ? deck.cards : []));
-      const [hasChanges, setHasChanges] = useState(false);
+    function CardManageView({ deck, onBack, onCompleteEdit, onSaveAndOpenStudySetup }) {
+      const [draftCards, setDraftCards] = useState(() => Array.isArray(deck.cards) ? [...deck.cards] : []);
+      const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
       const [searchTerm, setSearchTerm] = useState('');
       const [filterStatus, setFilterStatus] = useState('all');
       const [cardModalOpen, setCardModalOpen] = useState(false);
       const [editingCard, setEditingCard] = useState(null);
 
-      const prevDeckIdRef = useRef(deck.id);
-      useEffect(() => {
-        if (prevDeckIdRef.current !== deck.id) {
-          prevDeckIdRef.current = deck.id;
-          setDraftCards(Array.isArray(deck.cards) ? deck.cards : []);
-          setHasChanges(false);
-        } else if (!hasChanges) {
-          setDraftCards(Array.isArray(deck.cards) ? deck.cards : []);
-        }
-      }, [deck.id, deck.cards, hasChanges]);
-
       const theme = getDeckTheme(deck.color);
-      const today = getTodayKey();
 
       const filteredCards = useMemo(() => {
         return draftCards.filter(c => {
@@ -1678,13 +2103,13 @@ const firebaseConfig = {
             id: 'card_' + Date.now(),
             mastered: false,
             reviewInterval: 0,
-            lastReviewedDate: '',
-            nextReviewDate: '',
+            lastReviewedDate: null,
+            nextReviewDate: null,
             createdAt: Date.now()
           };
           setDraftCards(prev => [...prev, newCard]);
         }
-        setHasChanges(true);
+        setHasUnsavedChanges(true);
         setCardModalOpen(false);
         setEditingCard(null);
       };
@@ -1692,48 +2117,57 @@ const firebaseConfig = {
       const handleDeleteCard = (cardId) => {
         if (confirm('この単語カードを削除しますか？')) {
           setDraftCards(prev => prev.filter(c => c.id !== cardId));
-          setHasChanges(true);
+          setHasUnsavedChanges(true);
         }
       };
 
       const handleToggleMastered = (cardId) => {
+        const today = getTodayDateStr();
         setDraftCards(prev => prev.map(c => {
           if (c.id !== cardId) return c;
           const nextMastered = !c.mastered;
-          return {
-            ...c,
-            mastered: nextMastered,
-            reviewInterval: nextMastered ? 1 : 0,
-            lastReviewedDate: nextMastered ? today : '',
-            nextReviewDate: nextMastered ? addDaysToDateKey(today, 1) : ''
-          };
+          if (nextMastered) {
+            return {
+              ...c,
+              mastered: true,
+              reviewInterval: 1,
+              lastReviewedDate: today,
+              nextReviewDate: addDaysToDateStr(today, 1)
+            };
+          } else {
+            return {
+              ...c,
+              mastered: false,
+              reviewInterval: 0,
+              lastReviewedDate: today,
+              nextReviewDate: null
+            };
+          }
         }));
-        setHasChanges(true);
+        setHasUnsavedChanges(true);
       };
 
-      const handleCompleteEdit = () => {
-        onCommitCards(draftCards);
-        setHasChanges(false);
-        onBack();
-      };
-
-      const handleOpenStudy = () => {
-        if (hasChanges) {
-          const updatedDeck = onCommitCards(draftCards);
-          setHasChanges(false);
-          onOpenStudySetup(updatedDeck || { ...deck, cards: draftCards });
-        } else {
-          onOpenStudySetup(deck);
-        }
-      };
-
-      const handleAttemptBack = () => {
-        if (hasChanges) {
-          if (!confirm('未保存の変更があります。破棄してデッキ一覧に戻りますか？')) {
+      const handleBackClick = () => {
+        if (hasUnsavedChanges) {
+          if (!confirm('未保存の変更があります。「完了」ボタンを押さずに戻りますか？（変更は破棄されます）')) {
             return;
           }
         }
         onBack();
+      };
+
+      const handleCompleteClick = () => {
+        onCompleteEdit(draftCards);
+      };
+
+      const handleStudyClick = () => {
+        if (hasUnsavedChanges) {
+          if (!confirm('編集内容を保存して学習モード選択へ進みますか？')) {
+            return;
+          }
+          setHasUnsavedChanges(false);
+        }
+        onSaveAndOpenStudySetup(draftCards);
       };
 
       return (
@@ -1741,8 +2175,9 @@ const firebaseConfig = {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
             <div className="flex items-center space-x-3">
               <button
-                onClick={handleAttemptBack}
+                onClick={handleBackClick}
                 className="p-2 text-slate-500 hover:bg-slate-100 rounded-xl transition"
+                title="戻る"
               >
                 <IconArrowLeft />
               </button>
@@ -1750,21 +2185,17 @@ const firebaseConfig = {
                 <div className="flex items-center space-x-2">
                   <span className={`w-3 h-3 rounded-full ${theme.bgClass}`} style={theme.bgStyle} />
                   <h2 className="text-xl font-bold text-slate-800">{deck.title}</h2>
+                  {hasUnsavedChanges && (
+                    <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-800 rounded-full">
+                      未保存
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">登録済み単語: {draftCards.length} 件</p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {hasChanges && (
-                <button
-                  onClick={handleCompleteEdit}
-                  className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl shadow-md transition flex items-center space-x-1"
-                >
-                  <IconCheck />
-                  <span>編集完了</span>
-                </button>
-              )}
               <button
                 onClick={() => { setEditingCard(null); setCardModalOpen(true); }}
                 className="px-3 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-500 rounded-xl shadow transition flex items-center space-x-1"
@@ -1773,7 +2204,7 @@ const firebaseConfig = {
                 <span>単語を追加</span>
               </button>
               <button
-                onClick={handleOpenStudy}
+                onClick={handleStudyClick}
                 disabled={draftCards.length === 0}
                 className={`px-4 py-2 text-xs font-semibold text-white rounded-xl shadow transition flex items-center space-x-1 ${
                   draftCards.length === 0 ? 'bg-slate-300 cursor-not-allowed' : `${theme.bgClass} hover:opacity-90`
@@ -1782,6 +2213,15 @@ const firebaseConfig = {
               >
                 <IconPlay />
                 <span>学習モード選択</span>
+              </button>
+              <button
+                onClick={handleCompleteClick}
+                className={`px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl shadow transition flex items-center space-x-1 ${
+                  hasUnsavedChanges ? 'ring-2 ring-emerald-400 ring-offset-1' : ''
+                }`}
+              >
+                <IconCheck />
+                <span>完了</span>
               </button>
             </div>
           </div>
@@ -1836,13 +2276,13 @@ const firebaseConfig = {
           {filteredCards.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
               <p className="text-base font-medium">該当する単語カードが見つかりません</p>
-              <p className="text-xs mt-1">「単語を追加」ボタンから新しい単語を登録してみましょう。</p>
+              <p className="text-xs mt-1">「単語を追加」から単語を追加し、右上の「完了」ボタンで確定してください。</p>
             </div>
           ) : (
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="divide-y divide-slate-100">
                 {filteredCards.map((card) => {
-                  const isDue = card.mastered && (!card.nextReviewDate || card.nextReviewDate <= today);
+                  const isDue = isCardDueForReview(card);
                   return (
                     <div key={card.id} className="p-4 hover:bg-slate-50/80 transition flex flex-col md:flex-row md:items-center justify-between gap-3">
                       <div className="flex items-start space-x-3 flex-1">
@@ -1859,7 +2299,7 @@ const firebaseConfig = {
                         </button>
 
                         <div className="space-y-1 flex-1">
-                          <div className="flex items-center space-x-2 flex-wrap">
+                          <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                             <span className="font-bold text-lg text-slate-800">{card.word}</span>
                             {card.word && (
                               <button
@@ -1875,11 +2315,13 @@ const firebaseConfig = {
                                 {card.partOfSpeech}
                               </span>
                             )}
-                            {card.mastered && (
-                              <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md ${
-                                isDue ? 'bg-amber-100 text-amber-800' : 'bg-emerald-50 text-emerald-700'
+                            {card.mastered && card.nextReviewDate && (
+                              <span className={`px-2 py-0.5 text-[10px] font-semibold rounded-md ${
+                                isDue
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                  : 'bg-slate-100 text-slate-500'
                               }`}>
-                                {isDue ? '復習時期' : `次回: ${card.nextReviewDate}`}
+                                {isDue ? `復習時期 (${card.nextReviewDate})` : `次回復習: ${card.nextReviewDate} (${card.reviewInterval}日後)`}
                               </span>
                             )}
                           </div>
@@ -1940,57 +2382,23 @@ const firebaseConfig = {
     }
 
     // --- FLASHCARD STUDY VIEW ---
-    function StudyView({ deck, studyFilter = 'unmastered', studyMode = 'word-to-meaning', onBack, onCommitStudySession, commitRef }) {
-      const today = getTodayKey();
-      const [workingDeckCards, setWorkingDeckCards] = useState(() => (Array.isArray(deck.cards) ? deck.cards : []));
+    function StudyView({ deck, studyFilter = 'unmastered', studyMode = 'word-to-meaning', onBack, onFinishStudy }) {
+      const [localAllCards, setLocalAllCards] = useState(() => Array.isArray(deck.cards) ? [...deck.cards] : []);
+      const hasChangesRef = useRef(false);
 
-      const getFilteredQueue = (sourceCards) => {
-        if (studyFilter === 'unmastered') return sourceCards.filter(c => c && !c.mastered);
-        if (studyFilter === 'mastered') {
-          return sourceCards.filter(c => c && c.mastered && (!c.nextReviewDate || c.nextReviewDate <= today));
-        }
-        return [...sourceCards];
-      };
+      const [cards, setCards] = useState(() => {
+        const base = Array.isArray(deck.cards) ? deck.cards : [];
+        if (studyFilter === 'unmastered') return base.filter(c => c && !c.mastered);
+        if (studyFilter === 'mastered') return base.filter(isCardDueForReview);
+        return [...base];
+      });
 
-      const [cards, setCards] = useState(() => getFilteredQueue(workingDeckCards));
       const [currentIndex, setCurrentIndex] = useState(0);
       const [isFlipped, setIsFlipped] = useState(false);
       const [autoSpeech, setAutoSpeech] = useState(true);
       const [autoFlipTimer, setAutoFlipTimer] = useState(0);
       const [sessionCompleted, setSessionCompleted] = useState(false);
       const [reviewedCount, setReviewedCount] = useState({ mastered: 0, review: 0 });
-
-      const unsavedAnsweredRef = useRef(0);
-      const latestWorkingCardsRef = useRef(workingDeckCards);
-      latestWorkingCardsRef.current = workingDeckCards;
-
-      const commitPendingProgress = () => {
-        const delta = unsavedAnsweredRef.current;
-        if (delta > 0) {
-          unsavedAnsweredRef.current = 0;
-          onCommitStudySession(latestWorkingCardsRef.current, delta);
-        }
-      };
-
-      const commitPendingProgressRef = useRef(commitPendingProgress);
-      commitPendingProgressRef.current = commitPendingProgress;
-
-      // ヘッダーロゴ等で離脱する場合も未保存分をコミット
-      useEffect(() => {
-        if (commitRef) {
-          commitRef.current = () => commitPendingProgressRef.current();
-        }
-        return () => {
-          if (commitRef) commitRef.current = null;
-        };
-      }, [commitRef]);
-
-      // 学習完了画面になった時点で即座にローカル保存＆クラウド同期
-      useEffect(() => {
-        if (sessionCompleted) {
-          commitPendingProgressRef.current();
-        }
-      }, [sessionCompleted]);
 
       const currentCard = cards[currentIndex];
       const theme = getDeckTheme(deck.color);
@@ -2016,7 +2424,7 @@ const firebaseConfig = {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-      }, [currentIndex, isFlipped, sessionCompleted, currentCard, cards]);
+      }, [currentIndex, isFlipped, sessionCompleted, currentCard, localAllCards, cards]);
 
       useEffect(() => {
         if (currentCard && autoSpeech && !sessionCompleted) {
@@ -2037,40 +2445,14 @@ const firebaseConfig = {
         }
       }, [currentIndex, isFlipped, autoFlipTimer, sessionCompleted, currentCard]);
 
-      const finalizeAndExit = () => {
-        commitPendingProgressRef.current();
-        onBack();
-      };
-
       const handleAnswer = (isMastered) => {
         if (!currentCard || sessionCompleted) return;
 
-        const nextDeckCards = latestWorkingCardsRef.current.map(c => {
-          if (c.id !== currentCard.id) return c;
-          if (isMastered) {
-            const currentInterval = c.mastered ? Math.max(1, Number(c.reviewInterval || 1)) : 0;
-            const nextInterval = currentInterval === 0 ? 1 : currentInterval * 2;
-            return {
-              ...c,
-              mastered: true,
-              reviewInterval: nextInterval,
-              lastReviewedDate: today,
-              nextReviewDate: addDaysToDateKey(today, nextInterval)
-            };
-          } else {
-            return {
-              ...c,
-              mastered: false,
-              reviewInterval: 0,
-              lastReviewedDate: today,
-              nextReviewDate: ''
-            };
-          }
-        });
-
-        setWorkingDeckCards(nextDeckCards);
-        latestWorkingCardsRef.current = nextDeckCards;
-        unsavedAnsweredRef.current += 1;
+        const nextAllCards = localAllCards.map(c =>
+          c.id === currentCard.id ? applyReviewOutcome(c, isMastered) : c
+        );
+        setLocalAllCards(nextAllCards);
+        hasChangesRef.current = true;
 
         setReviewedCount(prev => ({
           mastered: isMastered ? prev.mastered + 1 : prev.mastered,
@@ -2083,7 +2465,17 @@ const firebaseConfig = {
           setCurrentIndex(prev => prev + 1);
         } else {
           setSessionCompleted(true);
+          hasChangesRef.current = false;
+          onFinishStudy(nextAllCards);
         }
+      };
+
+      const handleExit = () => {
+        if (hasChangesRef.current) {
+          hasChangesRef.current = false;
+          onFinishStudy(localAllCards);
+        }
+        onBack();
       };
 
       const handleShuffle = () => {
@@ -2094,15 +2486,20 @@ const firebaseConfig = {
       };
 
       const handleRestart = () => {
-        commitPendingProgressRef.current();
-        let nextCards = getFilteredQueue(latestWorkingCardsRef.current);
-        if (nextCards.length === 0) nextCards = [...latestWorkingCardsRef.current];
+        let nextCards = [];
+        if (studyFilter === 'unmastered') nextCards = localAllCards.filter(c => c && !c.mastered);
+        else if (studyFilter === 'mastered') nextCards = localAllCards.filter(isCardDueForReview);
+        else nextCards = [...localAllCards];
+
+        if (nextCards.length === 0 && studyFilter !== 'mastered') {
+          nextCards = [...localAllCards];
+        }
 
         setCards(nextCards);
         setCurrentIndex(0);
         setIsFlipped(false);
-        setReviewedCount({ mastered: 0, review: 0 });
         setSessionCompleted(false);
+        setReviewedCount({ mastered: 0, review: 0 });
       };
 
       if (!currentCard && !sessionCompleted) {
@@ -2111,7 +2508,9 @@ const firebaseConfig = {
             <div className="text-4xl">📭</div>
             <h3 className="text-xl font-bold text-slate-800">出題対象の単語がありません</h3>
             <p className="text-slate-500 text-sm">
-              選択された「{currentFilterInfo.name}」に該当する単語が存在しないか、本日の復習はすべて完了しています。
+              {studyFilter === 'mastered'
+                ? '現在復習時期を迎えている単語はありません。次回復習予定日になると出題されます。'
+                : `選択された「${currentFilterInfo.name}」に該当する単語が存在しないか、全て学習完了しています。`}
             </p>
             <button onClick={onBack} className="mt-2 px-5 py-2.5 bg-brand-600 text-white text-xs rounded-xl font-semibold hover:bg-brand-500 transition">
               デッキ一覧へ戻る
@@ -2124,7 +2523,7 @@ const firebaseConfig = {
         <div className="max-w-2xl mx-auto space-y-6">
           <div className="flex items-center justify-between bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
             <button
-              onClick={finalizeAndExit}
+              onClick={handleExit}
               className="p-2 text-slate-500 hover:bg-slate-100 rounded-xl transition flex items-center space-x-1 text-xs font-semibold"
             >
               <IconArrowLeft />
@@ -2180,7 +2579,7 @@ const firebaseConfig = {
             <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
               <div
                 className={`h-full transition-all duration-300 ${theme.bgClass}`}
-                style={{ width: `${((currentIndex) / cards.length) * 100}%`, ...theme.bgStyle }}
+                style={{ width: `${(currentIndex / cards.length) * 100}%`, ...theme.bgStyle }}
               />
             </div>
           )}
@@ -2250,14 +2649,14 @@ const firebaseConfig = {
                     </div>
 
                     <div className="text-xs text-slate-400 font-medium">
-                      {studyMode === 'word-to-meaning' ? '裏面に意味と例文の訳が表示されます' : '裏面に単語と例文が表示されます'}
+                      {studyMode === 'word-to-meaning' ? '裏面に意味と例文の意味が表示されます' : '裏面に単語と例文が表示されます'}
                     </div>
                   </div>
 
                   {/* BACK SIDE */}
                   <div className="absolute inset-0 w-full h-full bg-slate-900 text-white rounded-3xl p-8 flex flex-col justify-between items-center text-center shadow-xl backface-hidden rotate-y-180">
                     <div className="w-full flex justify-between items-center text-xs text-slate-400">
-                      <span>{studyMode === 'word-to-meaning' ? '意味 & 例文の訳' : '単語 & 例文'}</span>
+                      <span>{studyMode === 'word-to-meaning' ? '意味 & 例文の意味' : '単語 & 例文'}</span>
                       <span className="flex items-center space-x-1">
                         <IconRotate /> <span>表面に戻る</span>
                       </span>
@@ -2359,14 +2758,16 @@ const firebaseConfig = {
               </div>
 
               <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+                {studyFilter !== 'mastered' && (
+                  <button
+                    onClick={handleRestart}
+                    className="px-5 py-3 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-sm rounded-xl transition"
+                  >
+                    もう一度学習する
+                  </button>
+                )}
                 <button
-                  onClick={handleRestart}
-                  className="px-5 py-3 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-sm rounded-xl transition"
-                >
-                  もう一度学習する
-                </button>
-                <button
-                  onClick={finalizeAndExit}
+                  onClick={onBack}
                   className="px-5 py-3 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-sm rounded-xl transition"
                 >
                   デッキ一覧へ戻る
@@ -2383,10 +2784,9 @@ const firebaseConfig = {
       const [filter, setFilter] = useState('unmastered');
       const [mode, setMode] = useState('word-to-meaning');
 
-      const today = getTodayKey();
       const cardList = Array.isArray(deck.cards) ? deck.cards : [];
       const unmasteredCount = useMemo(() => cardList.filter(c => c && !c.mastered).length, [cardList]);
-      const dueReviewCount = useMemo(() => cardList.filter(c => c && c.mastered && (!c.nextReviewDate || c.nextReviewDate <= today)).length, [cardList, today]);
+      const dueReviewCount = useMemo(() => cardList.filter(isCardDueForReview).length, [cardList]);
       const totalCount = cardList.length;
 
       return (
@@ -2436,7 +2836,7 @@ const firebaseConfig = {
                     <div className="font-bold text-sm text-slate-800 flex items-center">
                       <span>🔄 復習モード</span>
                     </div>
-                    <p className="text-xs text-slate-500 mt-0.5">忘却曲線に基づく復習タイミングの単語</p>
+                    <p className="text-xs text-slate-500 mt-0.5">忘却曲線に基づき復習時期の単語を出題</p>
                   </div>
                   <span className="px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-100 text-emerald-800">
                     {dueReviewCount} 件
@@ -2549,7 +2949,7 @@ const firebaseConfig = {
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="例: 日常会話, 基本語彙リスト"
+                  placeholder="例: 日常会話, 基礎語彙"
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
                   required
                 />
@@ -2608,7 +3008,7 @@ const firebaseConfig = {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-500 rounded-xl shadow"
+                  className="px-5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl shadow"
                 >
                   完了
                 </button>
@@ -2698,7 +3098,7 @@ const firebaseConfig = {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">例文の訳</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">例文の意味</label>
                 <input
                   type="text"
                   value={exampleMeaning}
@@ -2720,7 +3120,7 @@ const firebaseConfig = {
                   type="submit"
                   className="px-5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-500 rounded-xl shadow"
                 >
-                  追加・反映
+                  追加 / 更新
                 </button>
               </div>
             </form>
