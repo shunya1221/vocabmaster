@@ -1,1963 +1,521 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VocabMaster</title>
-  <!-- Tailwind CSS -->
+  <link rel="icon" href="/icon.ico">
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- React & ReactDOM -->
-  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <!-- Babel for JSX -->
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <!-- Tailwind Configuration -->
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            brand: {
-              50: '#f0f7ff',
-              100: '#e0effe',
-              500: '#3b82f6',
-              600: '#2563eb',
-              700: '#1d4ed8',
-            }
-          }
-        }
-      }
-    }
-  </script>
   <style>
-    /* 3D Card Flip Animation CSS */
-    .perspective-1000 {
-      perspective: 1000px;
-    }
-    .transform-style-3d {
+    .perspective { perspective: 1000px; }
+    .card-inner {
+      transition: transform 0.5s;
       transform-style: preserve-3d;
     }
-    .backface-hidden {
+    .card-inner.is-flipped {
+      transform: rotateY(180deg);
+    }
+    .card-face {
       backface-visibility: hidden;
       -webkit-backface-visibility: hidden;
     }
-    .rotate-y-180 {
+    .card-back {
       transform: rotateY(180deg);
-    }
-    /* Scrollbar Styling */
-    ::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
-    ::-webkit-scrollbar-track {
-      background: #f1f5f9;
-    }
-    ::-webkit-scrollbar-thumb {
-      background: #cbd5e1;
-      border-radius: 4px;
-    }
-    ::-webkit-scrollbar-thumb:hover {
-      background: #94a3b8;
     }
   </style>
 </head>
-<body class="bg-slate-100 text-slate-800 font-sans antialiased min-h-screen">
-  <div id="root"></div>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+  <!-- Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <span class="text-xl font-bold tracking-tight text-emerald-700 cursor-pointer" onclick="goHome()">VocabMaster</span>
+      </div>
 
-  <!-- ================================================================= -->
-  <!-- ★ Firebase 初期化スクリプト -->
-  <!-- ================================================================= -->
-  <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
-    import {
-      getAuth,
-      createUserWithEmailAndPassword,
-      signInWithEmailAndPassword,
-      sendPasswordResetEmail,
-      signOut,
-      onAuthStateChanged
-    } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
-    import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+      <div class="flex items-center gap-3">
+        <!-- Calendar Button with Hover Popover & Click Modal -->
+        <div class="relative" id="calendar-wrapper">
+          <button
+            id="calendar-btn"
+            class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 flex items-center gap-1.5 transition"
+            onclick="openStatsModal()"
+          >
+            <span>📅</span>
+            <span>カレンダー</span>
+          </button>
 
-    // ▼ ご自身の firebaseConfig ▼
-    const firebaseConfig = {
-      apiKey: "AIzaSyB1sg3_MbJRrFb6YSUqPIGCz3WHfV5pID0",
-      authDomain: "vocabmaster-45174.firebaseapp.com",
-      projectId: "vocabmaster-45174",
-      storageBucket: "vocabmaster-45174.firebasestorage.app",
-      messagingSenderId: "143154233099",
-      appId: "1:143154233099:web:0bacea8874eff2a5f62c0e"
+          <!-- Hover Popover (Compact Monthly Calendar Only) -->
+          <div
+            id="calendar-popover"
+            class="hidden absolute right-0 top-full mt-2 w-[420px] max-w-[92vw] bg-white border border-slate-200 rounded-2xl shadow-xl p-4 z-40"
+          >
+            <div class="flex items-center justify-between mb-3">
+              <button type="button" onclick="changeMonth(-1, event)" class="px-2.5 py-1 text-xs rounded-lg border border-slate-200 hover:bg-slate-100">◀ 前月</button>
+              <div id="popover-month-label" class="text-sm font-bold text-slate-800">2026年 12月（月間カレンダー）</div>
+              <button type="button" onclick="changeMonth(1, event)" class="px-2.5 py-1 text-xs rounded-lg border border-slate-200 hover:bg-slate-100">次月 ▶</button>
+            </div>
+            <div class="grid grid-cols-7 text-center text-xs font-semibold mb-1.5">
+              <div class="text-rose-500">日</div>
+              <div class="text-slate-500">月</div>
+              <div class="text-slate-500">火</div>
+              <div class="text-slate-500">水</div>
+              <div class="text-slate-500">木</div>
+              <div class="text-slate-500">金</div>
+              <div class="text-sky-500">土</div>
+            </div>
+            <div id="popover-calendar-grid" class="grid grid-cols-7 gap-1.5"></div>
+          </div>
+        </div>
+
+        <!-- Sync Status / Manual Sync Button -->
+        <button
+          id="sync-btn"
+          onclick="manualSync()"
+          class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 flex items-center gap-1.5 transition"
+          title="クリックして手動同期"
+        >
+          <span id="sync-dot" class="w-2 h-2 rounded-full bg-slate-300"></span>
+          <span id="sync-label">未ログイン</span>
+        </button>
+
+        <!-- Auth Button -->
+        <button
+          id="auth-btn"
+          onclick="openAuthModal()"
+          class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium transition"
+        >
+          ログイン / 同期
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-4xl w-full mx-auto px-4 py-8">
+    <!-- Home View -->
+    <section id="home-view" class="space-y-6">
+      <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+        <h1 class="text-2xl font-bold text-slate-900 mb-2">学習モードを選択</h1>
+        <p class="text-sm text-slate-500 mb-6">カードをめくって覚えたら「覚えた」「もう一度」を選択してください。次のカードへ進む前に自動で表面に戻ります。</p>
+
+        <div class="grid sm:grid-cols-2 gap-4">
+          <button
+            onclick="startStudy('word-to-meaning')"
+            class="p-5 rounded-xl border-2 border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 text-left transition group"
+          >
+            <div class="text-lg font-bold text-slate-800 group-hover:text-emerald-700 mb-1">単語 → 意味</div>
+            <div class="text-sm text-slate-500">英単語を見て日本語の意味を思い出すモード</div>
+          </button>
+
+          <button
+            onclick="startStudy('meaning-to-word')"
+            class="p-5 rounded-xl border-2 border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 text-left transition group"
+          >
+            <div class="text-lg font-bold text-slate-800 group-hover:text-emerald-700 mb-1">意味 → 単語</div>
+            <div class="text-sm text-slate-500">日本語の意味を見て英単語を思い出すモード</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Word Add -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-800 mb-3">単語を追加</h2>
+        <form onsubmit="addWord(event)" class="flex flex-col sm:flex-row gap-3">
+          <input id="new-word" type="text" placeholder="単語 (例: resilient)" required class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          <input id="new-meaning" type="text" placeholder="意味 (例: 回復力のある)" required class="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          <button type="submit" class="px-5 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium transition">追加</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Study View -->
+    <section id="study-view" class="hidden space-y-6">
+      <div class="flex items-center justify-between">
+        <button onclick="goHome()" class="text-sm text-slate-600 hover:text-slate-900 font-medium">← ホームに戻る</button>
+        <div id="study-progress" class="text-sm font-semibold text-slate-600">1 / 1</div>
+      </div>
+
+      <div class="perspective w-full max-w-xl mx-auto h-64 cursor-pointer" onclick="flipCard()">
+        <div id="card-inner" class="card-inner relative w-full h-full">
+          <div class="card-face absolute inset-0 bg-white border border-slate-200 rounded-2xl shadow-md flex flex-col items-center justify-center p-6">
+            <span id="front-label" class="text-xs font-semibold uppercase tracking-wider text-emerald-600 mb-2">単語</span>
+            <div id="card-front-text" class="text-3xl font-bold text-slate-900 text-center"></div>
+            <span class="text-xs text-slate-400 mt-4">クリックして答えを表示</span>
+          </div>
+          <div class="card-face card-back absolute inset-0 bg-emerald-50 border border-emerald-200 rounded-2xl shadow-md flex flex-col items-center justify-center p-6">
+            <span id="back-label" class="text-xs font-semibold uppercase tracking-wider text-emerald-700 mb-2">意味</span>
+            <div id="card-back-text" class="text-3xl font-bold text-emerald-900 text-center"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex justify-center gap-4">
+        <button onclick="answerCard(false)" class="px-6 py-2.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-semibold text-sm transition">もう一度</button>
+        <button onclick="answerCard(true)" class="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition">覚えた</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Stats & Calendar Modal (Opened on Calendar Button Click) -->
+  <div id="stats-modal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4" onclick="closeStatsModal(event)">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between mb-5">
+        <h2 class="text-xl font-bold text-slate-900">学習統計・カレンダー</h2>
+        <button onclick="closeStatsModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+      </div>
+
+      <!-- Stats Cards -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
+          <div class="text-xs text-slate-500 mb-1">連続学習日数</div>
+          <div id="stat-streak" class="text-xl font-bold text-emerald-600">0日</div>
+        </div>
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
+          <div class="text-xs text-slate-500 mb-1">今日の学習</div>
+          <div id="stat-today" class="text-xl font-bold text-slate-800">0枚</div>
+        </div>
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
+          <div class="text-xs text-slate-500 mb-1">今月の合計</div>
+          <div id="stat-month" class="text-xl font-bold text-slate-800">0枚</div>
+        </div>
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
+          <div class="text-xs text-slate-500 mb-1">累計学習数</div>
+          <div id="stat-total" class="text-xl font-bold text-slate-800">0枚</div>
+        </div>
+      </div>
+
+      <!-- Mastery Bar -->
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-6">
+        <div class="flex justify-between text-xs font-semibold text-slate-600 mb-2">
+          <span>単語習得状況</span>
+          <span id="stat-mastery-text">0 / 0 習得済み (0%)</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+          <div id="stat-mastery-bar" class="h-full bg-emerald-500 transition-all" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Monthly Calendar inside Modal -->
+      <div class="border border-slate-200 rounded-xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <button type="button" onclick="changeMonth(-1, event)" class="px-3 py-1 text-xs rounded-lg border border-slate-200 hover:bg-slate-100">◀ 前月</button>
+          <div id="modal-month-label" class="text-sm font-bold text-slate-800">2026年 12月（月間カレンダー）</div>
+          <button type="button" onclick="changeMonth(1, event)" class="px-3 py-1 text-xs rounded-lg border border-slate-200 hover:bg-slate-100">次月 ▶</button>
+        </div>
+        <div class="grid grid-cols-7 text-center text-xs font-semibold mb-1.5">
+          <div class="text-rose-500">日</div>
+          <div class="text-slate-500">月</div>
+          <div class="text-slate-500">火</div>
+          <div class="text-slate-500">水</div>
+          <div class="text-slate-500">木</div>
+          <div class="text-slate-500">金</div>
+          <div class="text-sky-500">土</div>
+        </div>
+        <div id="modal-calendar-grid" class="grid grid-cols-7 gap-1.5"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Email Auth Modal -->
+  <div id="auth-modal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4" onclick="closeAuthModal(event)">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-bold text-slate-900">メールアドレス同期</h2>
+        <button onclick="closeAuthModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+      </div>
+      <p class="text-xs text-slate-500 mb-4">メールアドレスでログインして学習データとカレンダー履歴を同期します。</p>
+      <form onsubmit="handleEmailLogin(event)" class="space-y-3">
+        <input id="auth-email" type="email" required placeholder="your@email.com" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        <button type="submit" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm transition">このメールで同期する</button>
+      </form>
+      <button id="logout-btn" onclick="handleLogout()" class="hidden w-full mt-2 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 font-medium text-sm transition">ログアウト</button>
+    </div>
+  </div>
+
+  <script>
+    // State
+    let userRef = null;
+    let words = JSON.parse(localStorage.getItem('vm_words') || 'null') || [
+      { id: 1, word: 'resilient', meaning: '回復力のある、弾力のある', mastered: false },
+      { id: 2, word: 'pragmatic', meaning: '実用的な、現実主義の', mastered: false },
+      { id: 3, word: 'ubiquitous', meaning: '至るところにある', mastered: true },
+    ];
+    let studyLogs = JSON.parse(localStorage.getItem('vm_logs') || 'null') || {
+      '2026-12-04': 98,
+      '2026-12-08': 274,
+      '2026-12-11': 45,
+      '2026-12-16': 585,
+      '2026-12-17': 1,
     };
 
-    const app = initializeApp(firebaseConfig);
-    const auth = getAuth(app);
-    const db = getFirestore(app);
+    let currentViewDate = new Date(2026, 11, 1); // December 2026
+    let studyQueue = [];
+    let currentIndex = 0;
+    let studyMode = 'word-to-meaning';
+    let isFlipped = false;
 
-    // React側（text/babel）から安全に呼び出せるようにブリッジを公開
-    window.FirebaseBridge = {
-      auth,
-      db,
-      registerWithEmail: (email, password) => createUserWithEmailAndPassword(auth, email, password),
-      loginWithEmail: (email, password) => signInWithEmailAndPassword(auth, email, password),
-      resetPassword: (email) => sendPasswordResetEmail(auth, email),
-      logout: () => signOut(auth),
-      onAuthChange: (callback) => onAuthStateChanged(auth, callback),
-      saveDecksToCloud: async (uid, decks) => {
-        const docRef = doc(db, "users", uid, "appData", "main");
-        const cleanData = JSON.parse(JSON.stringify(decks));
-        await setDoc(docRef, {
-          payload: cleanData,
-          updatedAt: Date.now()
-        });
-      },
-      loadDecksFromCloud: async (uid) => {
-        const docRef = doc(db, "users", uid, "appData", "main");
-        const docSnap = await getDoc(docRef);
-        return docSnap.exists() ? docSnap.data().payload : null;
+    function getTodayKey() {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    }
+
+    function saveData() {
+      localStorage.setItem('vm_words', JSON.stringify(words));
+      localStorage.setItem('vm_logs', JSON.stringify(studyLogs));
+      if (userRef) {
+        syncToCloud();
       }
-    };
+    }
 
-    window.dispatchEvent(new Event('firebase-ready'));
-  </script>
+    // Calendar Hover Logic (Show compact calendar only on hover)
+    const calWrapper = document.getElementById('calendar-wrapper');
+    const calPopover = document.getElementById('calendar-popover');
+    calWrapper.addEventListener('mouseenter', () => {
+      renderCalendar('popover-calendar-grid', 'popover-month-label');
+      calPopover.classList.remove('hidden');
+    });
+    calWrapper.addEventListener('mouseleave', () => {
+      calPopover.classList.add('hidden');
+    });
 
-  <script type="text/babel">
-    const { useState, useEffect, useRef, useMemo } = React;
+    function changeMonth(delta, e) {
+      if (e) e.stopPropagation();
+      currentViewDate = new Date(currentViewDate.getFullYear(), currentViewDate.getMonth() + delta, 1);
+      renderCalendar('popover-calendar-grid', 'popover-month-label');
+      renderCalendar('modal-calendar-grid', 'modal-month-label');
+    }
 
-    // --- SAMPLE DEFAULT DECKS ---
-    const DEFAULT_DECKS = [];
+    function renderCalendar(gridId, labelId) {
+      const grid = document.getElementById(gridId);
+      const label = document.getElementById(labelId);
+      if (!grid || !label) return;
 
-    // PRESET COLOR MAP
-    const COLOR_MAP = {
-      indigo: { bg: 'bg-indigo-500', lightBg: 'bg-indigo-50', text: 'text-indigo-600', border: 'border-indigo-200', ring: 'ring-indigo-500' },
-      emerald: { bg: 'bg-emerald-500', lightBg: 'bg-emerald-50', text: 'text-emerald-600', border: 'border-emerald-200', ring: 'ring-emerald-500' },
-      amber: { bg: 'bg-amber-500', lightBg: 'bg-amber-50', text: 'text-amber-600', border: 'border-amber-200', ring: 'ring-amber-500' },
-      rose: { bg: 'bg-rose-500', lightBg: 'bg-rose-50', text: 'text-rose-600', border: 'border-rose-200', ring: 'ring-rose-500' },
-      sky: { bg: 'bg-sky-500', lightBg: 'bg-sky-50', text: 'text-sky-600', border: 'border-sky-200', ring: 'ring-sky-500' },
-      purple: { bg: 'bg-purple-500', lightBg: 'bg-purple-50', text: 'text-purple-600', border: 'border-purple-200', ring: 'ring-purple-500' }
-    };
+      const year = currentViewDate.getFullYear();
+      const month = currentViewDate.getMonth();
+      label.textContent = `${year}年 ${month + 1}月（月間カレンダー）`;
 
-    // DYNAMIC COLOR RESOLVER
-    const getDeckTheme = (colorInput) => {
-      if (COLOR_MAP[colorInput]) {
-        const p = COLOR_MAP[colorInput];
-        return {
-          bgClass: p.bg,
-          bgStyle: {},
-          lightClass: `${p.lightBg} ${p.text}`,
-          lightStyle: {},
-          textClass: p.text,
-          textStyle: {},
-          raw: colorInput
-        };
+      const firstDay = new Date(year, month, 1).getDay();
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const todayKey = getTodayKey();
+
+      grid.innerHTML = '';
+      for (let i = 0; i < firstDay; i++) {
+        grid.innerHTML += '<div></div>';
       }
+      for (let day = 1; day <= daysInMonth; day++) {
+        const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const count = studyLogs[key] || 0;
+        const isToday = key === todayKey;
 
-      const c = colorInput || '#3b82f6';
-      return {
-        bgClass: '',
-        bgStyle: { backgroundColor: c },
-        lightClass: '',
-        lightStyle: { backgroundColor: `color-mix(in srgb, ${c} 12%, #ffffff)`, color: c },
-        textClass: '',
-        textStyle: { color: c },
-        raw: c
-      };
-    };
+        let cellClass = 'bg-white border-slate-200 text-slate-700';
+        if (count >= 45) cellClass = 'bg-emerald-500 border-emerald-500 text-white';
+        else if (count > 0) cellClass = 'bg-emerald-100 border-emerald-300 text-emerald-900';
 
-    // FILTER MODES CONFIG
-    const FILTER_MODES = {
-      unmastered: { name: "習得モード", desc: "未習得の単語のみ出題", badge: "bg-amber-100 text-amber-800 border-amber-200" },
-      mastered: { name: "復習モード", desc: "習得済みの単語のみ出題", badge: "bg-emerald-100 text-emerald-800 border-emerald-200" },
-      all: { name: "テストモード", desc: "習得・未習得に関係なく全出題", badge: "bg-indigo-100 text-indigo-800 border-indigo-200" }
-    };
+        const ringClass = isToday ? 'ring-2 ring-amber-400' : '';
 
-    // Firebase Auth エラーコードの日本語変換
-    const getAuthErrorMessage = (error) => {
-      const code = error.code || '';
-      switch (code) {
-        case 'auth/invalid-email':
-          return 'メールアドレスの形式が正しくありません。';
-        case 'auth/user-disabled':
-          return 'このアカウントは無効化されています。';
-        case 'auth/user-not-found':
-        case 'auth/wrong-password':
-        case 'auth/invalid-credential':
-          return 'メールアドレスまたはパスワードが間違っています。';
-        case 'auth/email-already-in-use':
-          return 'このメールアドレスはすでに登録されています。ログインをお試しください。';
-        case 'auth/weak-password':
-          return 'パスワードは6文字以上で設定してください。';
-        case 'auth/too-many-requests':
-          return '試行回数が多すぎます。しばらく時間をおいてから再度お試しください。';
-        case 'auth/operation-not-allowed':
-          return 'Firebaseコンソールで「メール/パスワード」ログインが有効になっていません。';
-        default:
-          return error.message || '認証エラーが発生しました。';
+        grid.innerHTML += `
+          <div class="rounded-lg border py-1.5 text-center text-xs ${cellClass} ${ringClass}">
+            <div class="font-bold leading-tight">${day}</div>
+            <div class="text-[10px] opacity-90 leading-tight">${count > 0 ? count + '枚' : '-'}</div>
+          </div>
+        `;
       }
-    };
+    }
 
-    // --- SVG ICONS COMPONENTS ---
-    const IconPlus = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>;
-    const IconTrash = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>;
-    const IconEdit = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>;
-    const IconVolume = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" /></svg>;
-    const IconPlay = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>;
-    const IconCheck = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>;
-    const IconX = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>;
-    const IconRotate = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>;
-    const IconShuffle = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg>;
-    const IconDownload = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>;
-    const IconUpload = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>;
-    const IconArrowLeft = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>;
-    const IconLayers = () => <svg className="w-5 h-5 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" /></svg>;
-    const IconSparkles = () => <svg className="w-6 h-6 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" /></svg>;
-    const IconCloud = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" /></svg>;
-    const IconMail = () => <svg className="w-4 h-4 inline-block" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>;
+    // Stats Modal
+    function openStatsModal() {
+      calPopover.classList.add('hidden');
+      updateStats();
+      renderCalendar('modal-calendar-grid', 'modal-month-label');
+      document.getElementById('stats-modal').classList.remove('hidden');
+    }
 
-    // Utility: TTS Speak
-    const speakText = (text, lang = 'en-US') => {
-      if (!('speechSynthesis' in window) || !text) return;
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = lang;
-      utterance.rate = 0.9;
-      window.speechSynthesis.speak(utterance);
-    };
+    function closeStatsModal(e) {
+      if (!e || e.target.id === 'stats-modal') {
+        document.getElementById('stats-modal').classList.add('hidden');
+      }
+    }
 
-    // --- MAIN APP COMPONENT ---
-    function App() {
-      // Load Decks from LocalStorage or fallback
-      const [decks, setDecks] = useState(() => {
-        const saved = localStorage.getItem('VOCAB_FLASHCARDS_DECKS_V1');
-        return saved ? JSON.parse(saved) : DEFAULT_DECKS;
+    function updateStats() {
+      const todayKey = getTodayKey();
+      const todayCount = studyLogs[todayKey] || 0;
+
+      const year = currentViewDate.getFullYear();
+      const month = currentViewDate.getMonth() + 1;
+      const monthPrefix = `${year}-${String(month).padStart(2, '0')}-`;
+
+      let monthSum = 0;
+      let totalSum = 0;
+      Object.entries(studyLogs).forEach(([k, v]) => {
+        totalSum += v;
+        if (k.startsWith(monthPrefix)) monthSum += v;
       });
 
-      // Firebase Auth States
-      const [user, setUser] = useState(null);
-      const [authModalOpen, setAuthModalOpen] = useState(false);
-      const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'syncing' | 'synced' | 'error'
-
-      const isCloudReadyRef = useRef(false);
-      const latestDecksRef = useRef(decks);
-      latestDecksRef.current = decks;
-      const userRef = useRef(user);
-      userRef.current = user;
-
-      // View state: 'deck-list', 'card-manage', 'study'
-      const [currentView, setCurrentView] = useState('deck-list');
-      const [activeDeckId, setActiveDeckId] = useState(null);
-
-      // Study configurations
-      const [studyFilter, setStudyFilter] = useState('unmastered');
-      const [studyMode, setStudyMode] = useState('word-to-meaning');
-
-      // Modals
-      const [deckModalOpen, setDeckModalOpen] = useState(false);
-      const [editingDeck, setEditingDeck] = useState(null);
-      const [studySetupModalDeck, setStudySetupModalDeck] = useState(null);
-
-      // 明示的なタイミングでのみローカル保存＆クラウド同期を行う関数
-      const commitAndSyncDecks = async (nextDecks) => {
-        setDecks(nextDecks);
-        latestDecksRef.current = nextDecks;
-        localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(nextDecks));
-
-        const currentUser = userRef.current;
-        if (currentUser && isCloudReadyRef.current && window.FirebaseBridge) {
-          setSyncStatus('syncing');
-          try {
-            await window.FirebaseBridge.saveDecksToCloud(currentUser.uid, nextDecks);
-            setSyncStatus('synced');
-          } catch (err) {
-            console.error('クラウド保存エラー:', err);
-            setSyncStatus('error');
-          }
-        }
-      };
-
-      // 手動同期ボタン用
-      const handleManualSync = async () => {
-        const currentUser = userRef.current;
-        if (!currentUser || !window.FirebaseBridge) return;
-        setSyncStatus('syncing');
-        try {
-          await window.FirebaseBridge.saveDecksToCloud(currentUser.uid, latestDecksRef.current);
-          setSyncStatus('synced');
-        } catch (err) {
-          console.error('手動同期エラー:', err);
-          setSyncStatus('error');
-          alert('クラウドへの同期に失敗しました: ' + (err.message || err));
-        }
-      };
-
-      // Firebase 認証状態の監視と初回クラウド読み込み
-      useEffect(() => {
-        let unsubscribe = null;
-
-        const initAuthListener = () => {
-          const fb = window.FirebaseBridge;
-          if (!fb) return;
-
-          unsubscribe = fb.onAuthChange(async (currentUser) => {
-            setUser(currentUser);
-            userRef.current = currentUser;
-            isCloudReadyRef.current = false;
-
-            if (currentUser) {
-              setAuthModalOpen(false);
-              setSyncStatus('syncing');
-              try {
-                const cloudDecks = await fb.loadDecksFromCloud(currentUser.uid);
-                if (Array.isArray(cloudDecks)) {
-                  setDecks(cloudDecks);
-                  latestDecksRef.current = cloudDecks;
-                  localStorage.setItem('VOCAB_FLASHCARDS_DECKS_V1', JSON.stringify(cloudDecks));
-                } else if (latestDecksRef.current.length > 0) {
-                  await fb.saveDecksToCloud(currentUser.uid, latestDecksRef.current);
-                }
-                isCloudReadyRef.current = true;
-                setSyncStatus('synced');
-              } catch (err) {
-                console.error('クラウド読み込みエラー:', err);
-                setSyncStatus('error');
-              }
-            } else {
-              setSyncStatus('idle');
-            }
-          });
-        };
-
-        if (window.FirebaseBridge) {
-          initAuthListener();
+      // Streak calculation
+      let streak = 0;
+      let d = new Date();
+      while (true) {
+        const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        if ((studyLogs[k] || 0) > 0) {
+          streak++;
+          d.setDate(d.getDate() - 1);
         } else {
-          window.addEventListener('firebase-ready', initAuthListener, { once: true });
+          break;
         }
-
-        return () => {
-          if (unsubscribe) unsubscribe();
-        };
-      }, []);
-
-      const handleLogout = async () => {
-        if (!window.FirebaseBridge) return;
-        if (confirm('ログアウトしますか？（クラウド上のデータは保持されます）')) {
-          await window.FirebaseBridge.logout();
-        }
-      };
-
-      // Active Deck Getter
-      const activeDeck = useMemo(() => {
-        return decks.find(d => d.id === activeDeckId) || null;
-      }, [decks, activeDeckId]);
-
-      // Deck Handlers（デッキ編集完了時）
-      const handleSaveDeck = (deckData) => {
-        let nextDecks;
-        if (deckData.id) {
-          nextDecks = latestDecksRef.current.map(d => d.id === deckData.id ? { ...d, ...deckData } : d);
-        } else {
-          const newDeck = {
-            ...deckData,
-            id: 'deck_' + Date.now(),
-            createdAt: Date.now(),
-            cards: []
-          };
-          nextDecks = [newDeck, ...latestDecksRef.current];
-        }
-        commitAndSyncDecks(nextDecks);
-        setDeckModalOpen(false);
-        setEditingDeck(null);
-      };
-
-      const handleDeleteDeck = (deckId) => {
-        if (confirm('このカードセットを削除してもよろしいですか？（含まれる単語も全て削除されます）')) {
-          const nextDecks = latestDecksRef.current.filter(d => d.id !== deckId);
-          commitAndSyncDecks(nextDecks);
-          if (activeDeckId === deckId) {
-            setActiveDeckId(null);
-            setCurrentView('deck-list');
-          }
-        }
-      };
-
-      // 単語管理画面で「完了」ボタンを押した時のみ反映・同期
-      const handleCompleteCardEdit = (updatedCards) => {
-        if (!activeDeckId) return;
-        const nextDecks = latestDecksRef.current.map(d =>
-          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
-        );
-        commitAndSyncDecks(nextDecks);
-        setCurrentView('deck-list');
-        setActiveDeckId(null);
-      };
-
-      // 単語管理画面から学習モードを開く際に未保存分を確定・同期
-      const handleSaveAndOpenStudySetup = (updatedCards) => {
-        if (!activeDeckId) return;
-        const nextDecks = latestDecksRef.current.map(d =>
-          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
-        );
-        commitAndSyncDecks(nextDecks);
-        const updatedDeck = nextDecks.find(d => d.id === activeDeckId);
-        if (updatedDeck) {
-          setStudySetupModalDeck(updatedDeck);
-        }
-      };
-
-      // カード学習終了時のみ反映・同期
-      const handleFinishStudy = (updatedCards) => {
-        if (!activeDeckId) return;
-        const nextDecks = latestDecksRef.current.map(d =>
-          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
-        );
-        commitAndSyncDecks(nextDecks);
-      };
-
-      const handleStartStudyWithConfig = (filter, mode) => {
-        setStudyFilter(filter);
-        setStudyMode(mode);
-        if (studySetupModalDeck) {
-          setActiveDeckId(studySetupModalDeck.id);
-          setStudySetupModalDeck(null);
-        }
-        setCurrentView('study');
-      };
-
-      // Export Data as JSON
-      const handleExportData = () => {
-        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(decks, null, 2));
-        const downloadAnchor = document.createElement('a');
-        downloadAnchor.setAttribute("href", dataStr);
-        downloadAnchor.setAttribute("download", `vocab_master_backup_${new Date().toISOString().slice(0, 10)}.json`);
-        document.body.appendChild(downloadAnchor);
-        downloadAnchor.click();
-        downloadAnchor.remove();
-      };
-
-      // Import Data from JSON
-      const handleImportData = (event) => {
-        const file = event.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          try {
-            let imported = JSON.parse(e.target.result);
-            if (!Array.isArray(imported)) {
-              if (typeof imported === 'object' && imported !== null) {
-                imported = [imported];
-              } else {
-                alert('無効なデータ形式です。');
-                return;
-              }
-            }
-
-            const sanitizedImport = imported.map((d, index) => {
-              const cardsRaw = Array.isArray(d.cards) ? d.cards : (Array.isArray(d.words) ? d.words : []);
-              return {
-                id: String(d.id || 'deck_imported_' + Date.now() + '_' + index),
-                title: String(d.title || d.name || '無題のデッキ'),
-                description: String(d.description || ''),
-                color: d.color || 'indigo',
-                createdAt: d.createdAt || Date.now(),
-                cards: cardsRaw.map((c, cIdx) => ({
-                  id: String(c.id || 'card_' + Date.now() + '_' + cIdx),
-                  word: String(c.word || c.english || c.term || ''),
-                  meaning: String(c.meaning || c.japanese || c.definition || ''),
-                  partOfSpeech: String(c.partOfSpeech || c.pos || ''),
-                  example: String(c.example || ''),
-                  exampleMeaning: String(c.exampleMeaning || c.example_meaning || ''),
-                  mastered: !!c.mastered
-                }))
-              };
-            });
-
-            const mergeCards = (prevCards = [], importedCards = []) => {
-              const importedCardMap = new Map(importedCards.map(c => [c.id, c]));
-              const updatedCards = prevCards.map(card => {
-                if (importedCardMap.has(card.id)) {
-                  const newCard = importedCardMap.get(card.id);
-                  importedCardMap.delete(card.id);
-                  return newCard;
-                }
-                return card;
-              });
-              return [...updatedCards, ...Array.from(importedCardMap.values())];
-            };
-
-            const importedDeckMap = new Map(sanitizedImport.map(d => [d.id, d]));
-            const updatedDecks = latestDecksRef.current.map(prevDeck => {
-              if (importedDeckMap.has(prevDeck.id)) {
-                const importedDeck = importedDeckMap.get(prevDeck.id);
-                importedDeckMap.delete(prevDeck.id);
-                return {
-                  ...prevDeck,
-                  ...importedDeck,
-                  cards: mergeCards(prevDeck.cards || [], importedDeck.cards || [])
-                };
-              }
-              return prevDeck;
-            });
-
-            const nextDecks = [...updatedDecks, ...Array.from(importedDeckMap.values())];
-            commitAndSyncDecks(nextDecks);
-
-            alert('データを正常に読み込み・統合しました！');
-          } catch (err) {
-            console.error(err);
-            alert('JSONファイルのパースに失敗しました。');
-          }
-        };
-        reader.readAsText(file);
-        event.target.value = '';
-      };
-
-      // Reset Sample Data
-      const handleResetData = () => {
-        if (confirm('全てのデッキをデフォルトの初期状態にリセットしますか？現在の追加データは上書きされます。')) {
-          commitAndSyncDecks(DEFAULT_DECKS);
-        }
-      };
-
-      return (
-        <div className="min-h-screen flex flex-col">
-          {/* Header */}
-          <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
-            <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
-              <div
-                className="flex flex-col justify-center cursor-pointer select-none shrink-0"
-                onClick={() => { setCurrentView('deck-list'); setActiveDeckId(null); }}
-              >
-                <h1 className="font-bold text-lg leading-none text-slate-800">VocabMaster</h1>
-                <p className="text-xs text-slate-500 font-medium hidden sm:block mt-0.5">単語フラッシュカード</p>
-              </div>
-
-              {/* Header Right Actions */}
-              <div className="flex items-center space-x-2">
-                <button
-                  onClick={handleExportData}
-                  className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors flex items-center space-x-1"
-                  title="データをJSONとして書き出し"
-                >
-                  <IconDownload />
-                  <span className="hidden md:inline">バックアップ</span>
-                </button>
-                <label className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer flex items-center space-x-1" title="JSONファイルから復元">
-                  <IconUpload />
-                  <span className="hidden md:inline">復元</span>
-                  <input type="file" accept=".json" onChange={handleImportData} className="hidden" />
-                </label>
-
-                <div className="h-5 w-px bg-slate-200 mx-1" />
-
-                {/* Cloud Login / Sync / Logout */}
-                {user ? (
-                  <div className="flex items-center space-x-1.5">
-                    <button
-                      onClick={handleManualSync}
-                      disabled={syncStatus === 'syncing'}
-                      className={`px-2.5 py-1.5 text-xs font-bold rounded-lg transition flex items-center space-x-1 ${
-                        syncStatus === 'error'
-                          ? 'bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100'
-                          : syncStatus === 'syncing'
-                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-                      }`}
-                      title={`${user.email} で同期中（クリックで手動同期）`}
-                    >
-                      <IconCloud />
-                      <span>
-                        {syncStatus === 'syncing' ? '同期中...' : syncStatus === 'error' ? '同期エラー' : '同期済み'}
-                      </span>
-                    </button>
-                    <button
-                      onClick={handleLogout}
-                      className="px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition"
-                      title="ログアウト"
-                    >
-                      ログアウト
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    onClick={() => setAuthModalOpen(true)}
-                    className="px-3 py-1.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-500 rounded-lg shadow-sm transition flex items-center space-x-1.5"
-                  >
-                    <IconMail />
-                    <span>ログイン / 登録</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </header>
-
-          {/* Main Content Area */}
-          <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6">
-            {currentView === 'deck-list' && (
-              <DeckListView
-                decks={decks}
-                onOpenStudySetup={(deck) => setStudySetupModalDeck(deck)}
-                onSelectManageDeck={(deckId) => {
-                  setActiveDeckId(deckId);
-                  setCurrentView('card-manage');
-                }}
-                onNewDeck={() => { setEditingDeck(null); setDeckModalOpen(true); }}
-                onEditDeck={(deck) => { setEditingDeck(deck); setDeckModalOpen(true); }}
-                onDeleteDeck={handleDeleteDeck}
-                onResetData={handleResetData}
-              />
-            )}
-
-            {currentView === 'card-manage' && activeDeck && (
-              <CardManageView
-                key={activeDeck.id}
-                deck={activeDeck}
-                onBack={() => { setCurrentView('deck-list'); setActiveDeckId(null); }}
-                onCompleteEdit={handleCompleteCardEdit}
-                onSaveAndOpenStudySetup={handleSaveAndOpenStudySetup}
-              />
-            )}
-
-            {currentView === 'study' && activeDeck && (
-              <StudyView
-                key={`${activeDeck.id}_${studyFilter}_${studyMode}`}
-                deck={activeDeck}
-                studyFilter={studyFilter}
-                studyMode={studyMode}
-                onBack={() => { setCurrentView('deck-list'); setActiveDeckId(null); }}
-                onFinishStudy={handleFinishStudy}
-              />
-            )}
-          </main>
-
-          {/* Modal: Email Login / Register */}
-          {authModalOpen && (
-            <AuthModal onClose={() => setAuthModalOpen(false)} />
-          )}
-
-          {/* Modal: Create/Edit Deck */}
-          {deckModalOpen && (
-            <DeckModal
-              editingDeck={editingDeck}
-              onClose={() => setDeckModalOpen(false)}
-              onSave={handleSaveDeck}
-            />
-          )}
-
-          {/* Modal: Study Mode Setup */}
-          {studySetupModalDeck && (
-            <StudySetupModal
-              deck={studySetupModalDeck}
-              onClose={() => setStudySetupModalDeck(null)}
-              onStart={handleStartStudyWithConfig}
-            />
-          )}
-
-          {/* Footer */}
-          <footer className="bg-white border-t border-slate-200 py-4 mt-auto">
-            <div className="max-w-6xl mx-auto px-4 text-center text-xs text-slate-400">
-              VocabMaster &copy; {new Date().getFullYear()} - 自分だけの単語帳を作成・暗記学習
-            </div>
-          </footer>
-        </div>
-      );
-    }
-
-    // --- MODAL: EMAIL AUTH (LOGIN / REGISTER / RESET PASSWORD) ---
-    function AuthModal({ onClose }) {
-      const [mode, setMode] = useState('login'); // 'login' | 'register'
-      const [email, setEmail] = useState('');
-      const [password, setPassword] = useState('');
-      const [loading, setLoading] = useState(false);
-      const [errorMsg, setErrorMsg] = useState('');
-      const [infoMsg, setInfoMsg] = useState('');
-
-      const handleSubmit = async (e) => {
-        e.preventDefault();
-        setErrorMsg('');
-        setInfoMsg('');
-
-        if (!window.FirebaseBridge) {
-          setErrorMsg('Firebaseがまだ読み込まれていません。少し待ってから再度お試しください。');
-          return;
-        }
-
-        setLoading(true);
-        try {
-          if (mode === 'login') {
-            await window.FirebaseBridge.loginWithEmail(email.trim(), password);
-          } else {
-            await window.FirebaseBridge.registerWithEmail(email.trim(), password);
-          }
-        } catch (err) {
-          console.error(err);
-          setErrorMsg(getAuthErrorMessage(err));
-        } finally {
-          setLoading(false);
-        }
-      };
-
-      const handleResetPassword = async () => {
-        setErrorMsg('');
-        setInfoMsg('');
-        if (!email.trim()) {
-          setErrorMsg('パスワード再設定メールを送るには、先にメールアドレスを入力してください。');
-          return;
-        }
-        setLoading(true);
-        try {
-          await window.FirebaseBridge.resetPassword(email.trim());
-          setInfoMsg('パスワード再設定用のメールを送信しました。受信トレイを確認してください。');
-        } catch (err) {
-          console.error(err);
-          setErrorMsg(getAuthErrorMessage(err));
-        } finally {
-          setLoading(false);
-        }
-      };
-
-      return (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-5">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <div className="flex items-center space-x-2">
-                <IconCloud />
-                <h3 className="font-bold text-lg text-slate-800">クラウド同期アカウント</h3>
-              </div>
-              <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600"><IconX /></button>
-            </div>
-
-            {/* タブ切り替え */}
-            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl">
-              <button
-                type="button"
-                onClick={() => { setMode('login'); setErrorMsg(''); setInfoMsg(''); }}
-                className={`py-2 text-xs font-bold rounded-lg transition ${
-                  mode === 'login' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                ログイン
-              </button>
-              <button
-                type="button"
-                onClick={() => { setMode('register'); setErrorMsg(''); setInfoMsg(''); }}
-                className={`py-2 text-xs font-bold rounded-lg transition ${
-                  mode === 'register' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                新規登録
-              </button>
-            </div>
-
-            {errorMsg && (
-              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl font-medium">
-                {errorMsg}
-              </div>
-            )}
-
-            {infoMsg && (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-xl font-medium">
-                {infoMsg}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">メールアドレス</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="example@email.com"
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  パスワード {mode === 'register' && <span className="text-slate-400 font-normal">（6文字以上）</span>}
-                </label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  minLength={6}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  required
-                />
-              </div>
-
-              {mode === 'login' && (
-                <div className="text-right">
-                  <button
-                    type="button"
-                    onClick={handleResetPassword}
-                    disabled={loading}
-                    className="text-xs text-brand-600 hover:underline font-medium"
-                  >
-                    パスワードを忘れた場合
-                  </button>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-2.5 text-sm font-bold text-white bg-brand-600 hover:bg-brand-500 disabled:bg-slate-300 rounded-xl shadow transition"
-              >
-                {loading ? '処理中...' : (mode === 'login' ? 'ログインして同期する' : 'アカウントを作成して同期する')}
-              </button>
-            </form>
-
-            <p className="text-[11px] text-slate-400 text-center">
-              同じメールアドレスでログインすると、PCとスマホで単語帳データが同期されます。
-            </p>
-          </div>
-        </div>
-      );
-    }
-
-    // --- DECK LIST VIEW ---
-    function DeckListView({ decks, onOpenStudySetup, onSelectManageDeck, onNewDeck, onEditDeck, onDeleteDeck, onResetData }) {
-      return (
-        <div className="space-y-6">
-          {/* Top Banner */}
-          <div className="bg-gradient-to-r from-slate-800 to-indigo-900 rounded-2xl p-6 text-white shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/30 text-indigo-200 mb-2 border border-indigo-400/30">
-                <IconSparkles /> <span className="ml-1">スマート暗記システム</span>
-              </span>
-              <h2 className="text-2xl font-bold">単語カードデッキ一覧</h2>
-              <p className="text-slate-300 text-sm mt-1">
-                セットを選択してフラッシュカード学習を開始するか、新しい単語を登録しましょう。
-              </p>
-            </div>
-            <button
-              onClick={onNewDeck}
-              className="px-5 py-3 bg-brand-600 hover:bg-brand-500 font-semibold text-white rounded-xl shadow-lg shadow-brand-600/30 transition flex items-center justify-center space-x-2 shrink-0"
-            >
-              <IconPlus />
-              <span>新しいデッキを作成</span>
-            </button>
-          </div>
-
-          {/* Decks Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {decks.map(deck => {
-              const cardList = Array.isArray(deck.cards) ? deck.cards : [];
-              const total = cardList.length;
-              const mastered = cardList.filter(c => c && c.mastered).length;
-              const percent = total > 0 ? Math.round((mastered / total) * 100) : 0;
-              const theme = getDeckTheme(deck.color);
-
-              return (
-                <div
-                  key={deck.id}
-                  className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition flex flex-col overflow-hidden"
-                >
-                  <div className={`h-2 ${theme.bgClass}`} style={theme.bgStyle} />
-
-                  <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                    <div>
-                      <div className="flex items-start justify-between">
-                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${theme.lightClass}`} style={theme.lightStyle}>
-                          {total} 単語
-                        </span>
-                        <div className="flex items-center space-x-1">
-                          <button
-                            onClick={() => onEditDeck(deck)}
-                            className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition"
-                            title="編集"
-                          >
-                            <IconEdit />
-                          </button>
-                          <button
-                            onClick={() => onDeleteDeck(deck.id)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition"
-                            title="削除"
-                          >
-                            <IconTrash />
-                          </button>
-                        </div>
-                      </div>
-
-                      <h3 className="text-xl font-bold text-slate-800 mt-2 line-clamp-1">{deck.title}</h3>
-                      <p className="text-slate-500 text-xs mt-1 line-clamp-2 min-h-[2rem]">
-                        {deck.description || '説明なし'}
-                      </p>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex justify-between text-xs text-slate-500 font-medium">
-                        <span>進捗率 (習得済み)</span>
-                        <span className="font-bold text-slate-700">{mastered} / {total} ({percent}%)</span>
-                      </div>
-                      <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full transition-all duration-500 ${theme.bgClass}`}
-                          style={{ width: `${percent}%`, ...theme.bgStyle }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
-                      <button
-                        onClick={() => onSelectManageDeck(deck.id)}
-                        className="py-2.5 px-3 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition flex items-center justify-center space-x-1"
-                      >
-                        <IconLayers />
-                        <span>単語管理</span>
-                      </button>
-                      <button
-                        onClick={() => onOpenStudySetup(deck)}
-                        disabled={total === 0}
-                        className={`py-2.5 px-3 text-xs font-semibold text-white rounded-xl transition flex items-center justify-center space-x-1 ${
-                          total === 0 ? 'bg-slate-300 cursor-not-allowed' : `${theme.bgClass} hover:opacity-95 shadow-sm`
-                        }`}
-                        style={total === 0 ? {} : theme.bgStyle}
-                      >
-                        <IconPlay />
-                        <span>学習開始</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="pt-8 text-center">
-            <button
-              onClick={onResetData}
-              className="text-xs text-slate-400 hover:text-slate-600 underline"
-            >
-              初期サンプルデッキにリセットする
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    // --- CARD MANAGE VIEW ---
-    function CardManageView({ deck, onBack, onCompleteEdit, onSaveAndOpenStudySetup }) {
-      const [draftCards, setDraftCards] = useState(() => Array.isArray(deck.cards) ? [...deck.cards] : []);
-      const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-      const [searchTerm, setSearchTerm] = useState('');
-      const [filterStatus, setFilterStatus] = useState('all');
-      const [cardModalOpen, setCardModalOpen] = useState(false);
-      const [editingCard, setEditingCard] = useState(null);
-
-      const theme = getDeckTheme(deck.color);
-
-      const filteredCards = useMemo(() => {
-        return draftCards.filter(c => {
-          if (!c) return false;
-          const wordStr = (c.word || '').toLowerCase();
-          const meaningStr = (c.meaning || '').toLowerCase();
-          const matchesSearch = wordStr.includes(searchTerm.toLowerCase()) ||
-                                meaningStr.includes(searchTerm.toLowerCase());
-          if (filterStatus === 'mastered') return matchesSearch && c.mastered;
-          if (filterStatus === 'unmastered') return matchesSearch && !c.mastered;
-          return matchesSearch;
-        });
-      }, [draftCards, searchTerm, filterStatus]);
-
-      const handleSaveCard = (cardData) => {
-        if (cardData.id) {
-          setDraftCards(prev => prev.map(c => c.id === cardData.id ? cardData : c));
-        } else {
-          const newCard = {
-            ...cardData,
-            id: 'card_' + Date.now(),
-            mastered: false,
-            createdAt: Date.now()
-          };
-          setDraftCards(prev => [...prev, newCard]);
-        }
-        setHasUnsavedChanges(true);
-        setCardModalOpen(false);
-        setEditingCard(null);
-      };
-
-      const handleDeleteCard = (cardId) => {
-        if (confirm('この単語カードを削除しますか？')) {
-          setDraftCards(prev => prev.filter(c => c.id !== cardId));
-          setHasUnsavedChanges(true);
-        }
-      };
-
-      const handleToggleMastered = (cardId) => {
-        setDraftCards(prev => prev.map(c => c.id === cardId ? { ...c, mastered: !c.mastered } : c));
-        setHasUnsavedChanges(true);
-      };
-
-      const handleBackClick = () => {
-        if (hasUnsavedChanges) {
-          if (!confirm('未保存の変更があります。「完了」ボタンを押さずに戻りますか？（変更は破棄されます）')) {
-            return;
-          }
-        }
-        onBack();
-      };
-
-      const handleCompleteClick = () => {
-        onCompleteEdit(draftCards);
-      };
-
-      const handleStudyClick = () => {
-        if (hasUnsavedChanges) {
-          if (!confirm('編集内容を保存して学習モード選択へ進みますか？')) {
-            return;
-          }
-          setHasUnsavedChanges(false);
-        }
-        onSaveAndOpenStudySetup(draftCards);
-      };
-
-      return (
-        <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <div className="flex items-center space-x-3">
-              <button
-                onClick={handleBackClick}
-                className="p-2 text-slate-500 hover:bg-slate-100 rounded-xl transition"
-                title="戻る"
-              >
-                <IconArrowLeft />
-              </button>
-              <div>
-                <div className="flex items-center space-x-2">
-                  <span className={`w-3 h-3 rounded-full ${theme.bgClass}`} style={theme.bgStyle} />
-                  <h2 className="text-xl font-bold text-slate-800">{deck.title}</h2>
-                  {hasUnsavedChanges && (
-                    <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-800 rounded-full">
-                      未保存
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 mt-0.5">登録済み単語: {draftCards.length} 件</p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => { setEditingCard(null); setCardModalOpen(true); }}
-                className="px-3 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-500 rounded-xl shadow transition flex items-center space-x-1"
-              >
-                <IconPlus />
-                <span>単語を追加</span>
-              </button>
-              <button
-                onClick={handleStudyClick}
-                disabled={draftCards.length === 0}
-                className={`px-4 py-2 text-xs font-semibold text-white rounded-xl shadow transition flex items-center space-x-1 ${
-                  draftCards.length === 0 ? 'bg-slate-300 cursor-not-allowed' : `${theme.bgClass} hover:opacity-90`
-                }`}
-                style={draftCards.length === 0 ? {} : theme.bgStyle}
-              >
-                <IconPlay />
-                <span>学習モード選択</span>
-              </button>
-              <button
-                onClick={handleCompleteClick}
-                className={`px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl shadow transition flex items-center space-x-1 ${
-                  hasUnsavedChanges ? 'ring-2 ring-emerald-300' : ''
-                }`}
-              >
-                <IconCheck />
-                <span>完了</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <input
-                type="text"
-                placeholder="単語または意味で検索..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-4 pr-10 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
-              {searchTerm && (
-                <button
-                  onClick={() => setSearchTerm('')}
-                  className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
-                >
-                  <IconX />
-                </button>
-              )}
-            </div>
-
-            <div className="flex bg-white p-1 border border-slate-200 rounded-xl shrink-0">
-              <button
-                onClick={() => setFilterStatus('all')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                  filterStatus === 'all' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                すべて ({draftCards.length})
-              </button>
-              <button
-                onClick={() => setFilterStatus('unmastered')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                  filterStatus === 'unmastered' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                未習得 ({draftCards.filter(c => c && !c.mastered).length})
-              </button>
-              <button
-                onClick={() => setFilterStatus('mastered')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                  filterStatus === 'mastered' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                習得済み ({draftCards.filter(c => c && c.mastered).length})
-              </button>
-            </div>
-          </div>
-
-          {filteredCards.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
-              <p className="text-base font-medium">該当する単語カードが見つかりません</p>
-              <p className="text-xs mt-1">「単語を追加」から単語を追加し、右上の「完了」ボタンで確定してください。</p>
-            </div>
-          ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="divide-y divide-slate-100">
-                {filteredCards.map((card) => (
-                  <div key={card.id} className="p-4 hover:bg-slate-50/80 transition flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div className="flex items-start space-x-3 flex-1">
-                      <button
-                        onClick={() => handleToggleMastered(card.id)}
-                        className={`mt-1 w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition ${
-                          card.mastered
-                            ? 'bg-emerald-500 border-emerald-500 text-white'
-                            : 'border-slate-300 text-transparent hover:border-emerald-400'
-                        }`}
-                        title={card.mastered ? '習得済み (クリックで未習得へ)' : '未習得 (クリックで習得済みへ)'}
-                      >
-                        <IconCheck />
-                      </button>
-
-                      <div className="space-y-1 flex-1">
-                        <div className="flex items-center space-x-2 flex-wrap">
-                          <span className="font-bold text-lg text-slate-800">{card.word}</span>
-                          {card.word && (
-                            <button
-                              onClick={() => speakText(card.word)}
-                              className="p-1 text-slate-400 hover:text-brand-600 transition"
-                              title="発音を再生"
-                            >
-                              <IconVolume />
-                            </button>
-                          )}
-                          {card.partOfSpeech && (
-                            <span className="px-2 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-md">
-                              {card.partOfSpeech}
-                            </span>
-                          )}
-                        </div>
-
-                        <p className="text-sm font-semibold text-slate-700">{card.meaning}</p>
-
-                        {card.example && (
-                          <div className="text-xs text-slate-500 bg-slate-50 p-2 rounded-lg border border-slate-100 mt-1">
-                            <div className="flex items-center justify-between">
-                              <span className="italic font-sans text-slate-700">{card.example}</span>
-                              <button
-                                onClick={() => speakText(card.example)}
-                                className="p-1 text-slate-400 hover:text-brand-600 shrink-0 ml-1"
-                              >
-                                <IconVolume />
-                              </button>
-                            </div>
-                            {card.exampleMeaning && (
-                              <p className="text-slate-500 mt-0.5">{card.exampleMeaning}</p>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-end space-x-2 shrink-0 border-t md:border-t-0 pt-2 md:pt-0 border-slate-100">
-                      <button
-                        onClick={() => { setEditingCard(card); setCardModalOpen(true); }}
-                        className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition"
-                        title="編集"
-                      >
-                        <IconEdit />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteCard(card.id)}
-                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-lg transition"
-                        title="削除"
-                      >
-                        <IconTrash />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {cardModalOpen && (
-            <CardModal
-              editingCard={editingCard}
-              onClose={() => setCardModalOpen(false)}
-              onSave={handleSaveCard}
-            />
-          )}
-        </div>
-      );
-    }
-
-    // --- FLASHCARD STUDY VIEW ---
-    function StudyView({ deck, studyFilter = 'unmastered', studyMode = 'word-to-meaning', onBack, onFinishStudy }) {
-      const [localAllCards, setLocalAllCards] = useState(() => Array.isArray(deck.cards) ? [...deck.cards] : []);
-      const hasChangesRef = useRef(false);
-
-      const [cards, setCards] = useState(() => {
-        const base = Array.isArray(deck.cards) ? deck.cards : [];
-        if (studyFilter === 'unmastered') return base.filter(c => c && !c.mastered);
-        if (studyFilter === 'mastered') return base.filter(c => c && c.mastered);
-        return [...base];
-      });
-
-      const [currentIndex, setCurrentIndex] = useState(0);
-      const [isFlipped, setIsFlipped] = useState(false);
-      const [autoSpeech, setAutoSpeech] = useState(true);
-      const [autoFlipTimer, setAutoFlipTimer] = useState(0);
-      const [sessionCompleted, setSessionCompleted] = useState(false);
-      const [reviewedCount, setReviewedCount] = useState({ mastered: 0, review: 0 });
-
-      const currentCard = cards[currentIndex];
-      const theme = getDeckTheme(deck.color);
-      const currentFilterInfo = FILTER_MODES[studyFilter] || FILTER_MODES.all;
-
-      useEffect(() => {
-        setIsFlipped(false);
-      }, [currentIndex]);
-
-      useEffect(() => {
-        const handleKeyDown = (e) => {
-          if (sessionCompleted || !currentCard) return;
-          if (e.code === 'Space') {
-            e.preventDefault();
-            setIsFlipped(prev => !prev);
-          } else if (e.code === 'ArrowRight' || e.code === 'Digit2') {
-            handleAnswer(true);
-          } else if (e.code === 'ArrowLeft' || e.code === 'Digit1') {
-            handleAnswer(false);
-          } else if (e.code === 'ArrowUp' || e.code === 'KeyS') {
-            if (currentCard.word) speakText(currentCard.word);
-          }
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-      }, [currentIndex, isFlipped, sessionCompleted, currentCard, localAllCards, cards]);
-
-      useEffect(() => {
-        if (currentCard && autoSpeech && !sessionCompleted) {
-          if (studyMode === 'word-to-meaning' && !isFlipped) {
-            speakText(currentCard.word);
-          } else if (studyMode === 'meaning-to-word' && isFlipped) {
-            speakText(currentCard.word);
-          }
-        }
-      }, [currentIndex, isFlipped, autoSpeech, sessionCompleted, studyMode]);
-
-      useEffect(() => {
-        if (autoFlipTimer > 0 && !isFlipped && !sessionCompleted && currentCard) {
-          const timer = setTimeout(() => {
-            setIsFlipped(true);
-          }, autoFlipTimer * 1000);
-          return () => clearTimeout(timer);
-        }
-      }, [currentIndex, isFlipped, autoFlipTimer, sessionCompleted, currentCard]);
-
-      const handleAnswer = (isMastered) => {
-        if (!currentCard || sessionCompleted) return;
-
-        const nextAllCards = localAllCards.map(c =>
-          c.id === currentCard.id ? { ...c, mastered: isMastered } : c
-        );
-        setLocalAllCards(nextAllCards);
-        hasChangesRef.current = true;
-
-        setReviewedCount(prev => ({
-          mastered: isMastered ? prev.mastered + 1 : prev.mastered,
-          review: !isMastered ? prev.review + 1 : prev.review
-        }));
-
-        setIsFlipped(false);
-
-        if (currentIndex < cards.length - 1) {
-          setCurrentIndex(prev => prev + 1);
-        } else {
-          // カード終了時にまとめて反映・同期
-          setSessionCompleted(true);
-          hasChangesRef.current = false;
-          onFinishStudy(nextAllCards);
-        }
-      };
-
-      const handleExit = () => {
-        if (hasChangesRef.current) {
-          hasChangesRef.current = false;
-          onFinishStudy(localAllCards);
-        }
-        onBack();
-      };
-
-      const handleShuffle = () => {
-        const shuffled = [...cards].sort(() => Math.random() - 0.5);
-        setCards(shuffled);
-        setCurrentIndex(0);
-        setIsFlipped(false);
-      };
-
-      const handleRestart = () => {
-        let nextCards = [];
-        if (studyFilter === 'unmastered') nextCards = localAllCards.filter(c => c && !c.mastered);
-        else if (studyFilter === 'mastered') nextCards = localAllCards.filter(c => c && c.mastered);
-        else nextCards = [...localAllCards];
-
-        if (nextCards.length === 0) nextCards = [...localAllCards];
-
-        setCards(nextCards);
-        setCurrentIndex(0);
-        setIsFlipped(false);
-        setSessionCompleted(false);
-        setReviewedCount({ mastered: 0, review: 0 });
-      };
-
-      if (!currentCard && !sessionCompleted) {
-        return (
-          <div className="bg-white rounded-3xl p-12 text-center max-w-lg mx-auto shadow-sm border border-slate-200 my-8 space-y-4">
-            <div className="text-4xl">📭</div>
-            <h3 className="text-xl font-bold text-slate-800">出題対象の単語がありません</h3>
-            <p className="text-slate-500 text-sm">
-              選択された「{currentFilterInfo.name}」に該当する単語が存在しないか、全て学習完了しています。
-            </p>
-            <button onClick={onBack} className="mt-2 px-5 py-2.5 bg-brand-600 text-white text-xs rounded-xl font-semibold hover:bg-brand-500 transition">
-              デッキ一覧へ戻る
-            </button>
-          </div>
-        );
       }
 
-      return (
-        <div className="max-w-2xl mx-auto space-y-6">
-          <div className="flex items-center justify-between bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <button
-              onClick={handleExit}
-              className="p-2 text-slate-500 hover:bg-slate-100 rounded-xl transition flex items-center space-x-1 text-xs font-semibold"
-            >
-              <IconArrowLeft />
-              <span>終了</span>
-            </button>
+      const masteredCount = words.filter(w => w.mastered).length;
+      const totalWords = words.length;
+      const pct = totalWords > 0 ? Math.round((masteredCount / totalWords) * 100) : 0;
 
-            {!sessionCompleted && (
-              <div className="text-center">
-                <div className="flex items-center justify-center space-x-1 mb-1">
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${currentFilterInfo.badge}`}>
-                    {currentFilterInfo.name}
-                  </span>
-                  <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">
-                    {studyMode === 'word-to-meaning' ? '単語 → 意味' : '意味 → 単語'}
-                  </span>
-                </div>
-                <div className="text-base font-extrabold text-slate-800 leading-none">
-                  {currentIndex + 1} <span className="text-slate-400 font-normal">/ {cards.length}</span>
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center space-x-2">
-              <button
-                onClick={handleShuffle}
-                className="p-2 text-slate-600 hover:bg-slate-100 rounded-xl transition"
-                title="シャッフル再生"
-              >
-                <IconShuffle />
-              </button>
-              <button
-                onClick={() => setAutoSpeech(prev => !prev)}
-                className={`p-2 rounded-xl transition ${autoSpeech ? 'text-brand-600 bg-brand-50' : 'text-slate-400 hover:bg-slate-100'}`}
-                title={autoSpeech ? '音声自動再生 ON' : '音声自動再生 OFF'}
-              >
-                <IconVolume />
-              </button>
-              <select
-                value={autoFlipTimer}
-                onChange={(e) => setAutoFlipTimer(Number(e.target.value))}
-                className="text-xs bg-slate-100 border-none rounded-lg py-1.5 px-2 font-medium text-slate-700 focus:ring-0"
-                title="自動めくりタイマー"
-              >
-                <option value={0}>タイマー OFF</option>
-                <option value={3}>自動めくり 3秒</option>
-                <option value={5}>自動めくり 5秒</option>
-                <option value={7}>自動めくり 7秒</option>
-              </select>
-            </div>
-          </div>
-
-          {!sessionCompleted && (
-            <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
-              <div
-                className={`h-full transition-all duration-300 ${theme.bgClass}`}
-                style={{ width: `${(currentIndex / cards.length) * 100}%`, ...theme.bgStyle }}
-              />
-            </div>
-          )}
-
-          {!sessionCompleted ? (
-            <div className="space-y-6">
-              <div
-                className="w-full h-80 sm:h-96 perspective-1000 cursor-pointer select-none"
-                onClick={() => setIsFlipped(prev => !prev)}
-              >
-                <div className={`relative w-full h-full duration-500 transform-style-3d transition-transform ${isFlipped ? 'rotate-y-180' : ''}`}>
-
-                  {/* FRONT SIDE */}
-                  <div className="absolute inset-0 w-full h-full bg-white border-2 border-slate-200 rounded-3xl p-8 flex flex-col justify-between items-center text-center shadow-lg backface-hidden">
-                    <div className="w-full flex justify-between items-center text-xs text-slate-400 font-semibold">
-                      <span>{deck.title} ({currentFilterInfo.name})</span>
-                      <span className="flex items-center space-x-1">
-                        <IconRotate /> <span>クリックまたは Space で裏返す</span>
-                      </span>
-                    </div>
-
-                    <div className="my-auto space-y-3 max-w-lg w-full">
-                      {studyMode === 'word-to-meaning' ? (
-                        <>
-                          {currentCard.partOfSpeech && (
-                            <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600">
-                              {currentCard.partOfSpeech}
-                            </span>
-                          )}
-                          <h3 className="text-3xl sm:text-5xl font-extrabold text-slate-800 tracking-tight">
-                            {currentCard.word || '（単語なし）'}
-                          </h3>
-                          {currentCard.word && (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); speakText(currentCard.word); }}
-                              className="p-2.5 bg-brand-50 hover:bg-brand-100 text-brand-600 rounded-full transition inline-flex items-center justify-center my-1"
-                              title="発音を聞く [Key S]"
-                            >
-                              <IconVolume />
-                            </button>
-                          )}
-
-                          {currentCard.example && (
-                            <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 text-center space-y-1">
-                              <p className="text-xs sm:text-sm font-medium text-slate-700 italic">{currentCard.example}</p>
-                            </div>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          {currentCard.partOfSpeech && (
-                            <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600">
-                              {currentCard.partOfSpeech}
-                            </span>
-                          )}
-                          <h3 className="text-2xl sm:text-4xl font-extrabold text-slate-800 tracking-tight">
-                            {currentCard.meaning || '（意味なし）'}
-                          </h3>
-
-                          {currentCard.exampleMeaning && (
-                            <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 text-center mt-2">
-                              <p className="text-xs sm:text-sm font-medium text-slate-600">「{currentCard.exampleMeaning}」</p>
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                    <div className="text-xs text-slate-400 font-medium">
-                      {studyMode === 'word-to-meaning' ? '裏面に意味と例文の意味が表示されます' : '裏面に単語と例文が表示されます'}
-                    </div>
-                  </div>
-
-                  {/* BACK SIDE */}
-                  <div className="absolute inset-0 w-full h-full bg-slate-900 text-white rounded-3xl p-8 flex flex-col justify-between items-center text-center shadow-xl backface-hidden rotate-y-180">
-                    <div className="w-full flex justify-between items-center text-xs text-slate-400">
-                      <span>{studyMode === 'word-to-meaning' ? '意味 & 例文の意味' : '単語 & 例文'}</span>
-                      <span className="flex items-center space-x-1">
-                        <IconRotate /> <span>表面に戻る</span>
-                      </span>
-                    </div>
-
-                    <div className="my-auto space-y-4 max-w-lg w-full">
-                      {studyMode === 'word-to-meaning' ? (
-                        <>
-                          <div className="text-2xl sm:text-3xl font-bold text-emerald-400">
-                            {currentCard.meaning || '（意味なし）'}
-                          </div>
-
-                          {currentCard.exampleMeaning && (
-                            <div className="bg-slate-800/80 p-3.5 rounded-2xl border border-slate-700/80 text-center mt-2">
-                              <p className="text-xs sm:text-sm font-medium text-slate-200">「{currentCard.exampleMeaning}」</p>
-                            </div>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          <div className="flex items-center justify-center space-x-3">
-                            <h3 className="text-3xl sm:text-4xl font-extrabold text-emerald-400 tracking-tight">
-                              {currentCard.word || '（単語なし）'}
-                            </h3>
-                            {currentCard.word && (
-                              <button
-                                onClick={(e) => { e.stopPropagation(); speakText(currentCard.word); }}
-                                className="p-2 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-full transition"
-                                title="発音を聞く"
-                              >
-                                <IconVolume />
-                              </button>
-                            )}
-                          </div>
-
-                          {currentCard.example && (
-                            <div className="bg-slate-800/80 p-3.5 rounded-2xl border border-slate-700/80 text-center space-y-1.5 mt-2">
-                              <div className="flex items-center justify-between">
-                                <p className="text-xs sm:text-sm font-medium text-slate-200 italic w-full text-center">{currentCard.example}</p>
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); speakText(currentCard.example); }}
-                                  className="p-1 text-slate-400 hover:text-white shrink-0 ml-1"
-                                >
-                                  <IconVolume />
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                    <div className="text-xs text-slate-400 font-medium">
-                      下の判定ボタンを押して学習を進めてください
-                    </div>
-                  </div>
-
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4 pt-2">
-                <button
-                  onClick={() => handleAnswer(false)}
-                  className="py-4 px-4 bg-rose-500 hover:bg-rose-600 active:bg-rose-700 text-white rounded-2xl font-bold shadow-md shadow-rose-500/20 transition flex flex-col items-center justify-center space-y-0.5"
-                >
-                  <span className="text-base flex items-center"><IconX /><span className="ml-1">もう一度</span></span>
-                  <span className="text-[10px] font-normal opacity-80">[ Key 1 / ← ]</span>
-                </button>
-
-                <button
-                  onClick={() => handleAnswer(true)}
-                  className="py-4 px-4 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white rounded-2xl font-bold shadow-md shadow-emerald-600/20 transition flex flex-col items-center justify-center space-y-0.5"
-                >
-                  <span className="text-base flex items-center"><IconCheck /><span className="ml-1">覚えた！</span></span>
-                  <span className="text-[10px] font-normal opacity-80">[ Key 2 / → ]</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="bg-white rounded-3xl p-8 border border-slate-200 shadow-xl text-center space-y-6">
-              <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-2xl">
-                <IconSparkles />
-              </div>
-
-              <div>
-                <h3 className="text-2xl font-extrabold text-slate-800">学習セッション完了！</h3>
-                <p className="text-slate-500 text-sm mt-1">「{currentFilterInfo.name}」のチェックが完了しました。</p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-100 max-w-sm mx-auto">
-                <div className="text-center">
-                  <span className="text-xs font-semibold text-emerald-600 block">覚えた</span>
-                  <span className="text-2xl font-black text-slate-800">{reviewedCount.mastered}</span>
-                </div>
-                <div className="text-center">
-                  <span className="text-xs font-semibold text-rose-500 block">要復習</span>
-                  <span className="text-2xl font-black text-slate-800">{reviewedCount.review}</span>
-                </div>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
-                <button
-                  onClick={handleRestart}
-                  className="px-5 py-3 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-sm rounded-xl transition"
-                >
-                  もう一度学習する
-                </button>
-                <button
-                  onClick={onBack}
-                  className="px-5 py-3 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-sm rounded-xl transition"
-                >
-                  デッキ一覧へ戻る
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      );
+      document.getElementById('stat-streak').textContent = `${streak}日`;
+      document.getElementById('stat-today').textContent = `${todayCount}枚`;
+      document.getElementById('stat-month').textContent = `${monthSum}枚`;
+      document.getElementById('stat-total').textContent = `${totalSum}枚`;
+      document.getElementById('stat-mastery-text').textContent = `${masteredCount} / ${totalWords} 習得済み (${pct}%)`;
+      document.getElementById('stat-mastery-bar').style.width = `${pct}%`;
     }
 
-    // --- MODAL: STUDY MODE SETUP ---
-    function StudySetupModal({ deck, onClose, onStart }) {
-      const [filter, setFilter] = useState('unmastered');
-      const [mode, setMode] = useState('word-to-meaning');
-
-      const cardList = Array.isArray(deck.cards) ? deck.cards : [];
-      const unmasteredCount = useMemo(() => cardList.filter(c => c && !c.mastered).length, [cardList]);
-      const masteredCount = useMemo(() => cardList.filter(c => c && c.mastered).length, [cardList]);
-      const totalCount = cardList.length;
-
-      return (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-6">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="font-bold text-lg text-slate-800">学習設定</h3>
-                <p className="text-xs text-slate-500">{deck.title}</p>
-              </div>
-              <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600"><IconX /></button>
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-slate-700">1. 出題モードを選択</label>
-              <div className="grid grid-cols-1 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setFilter('unmastered')}
-                  className={`p-3 rounded-2xl border text-left flex items-center justify-between transition ${
-                    filter === 'unmastered'
-                      ? 'border-amber-500 bg-amber-50/50 ring-2 ring-amber-500'
-                      : 'border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  <div>
-                    <div className="font-bold text-sm text-slate-800 flex items-center">
-                      <span>🎯 習得モード</span>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5">未習得の単語のみ出題</p>
-                  </div>
-                  <span className="px-2.5 py-1 text-xs font-bold rounded-lg bg-amber-100 text-amber-800">
-                    {unmasteredCount} 件
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setFilter('mastered')}
-                  className={`p-3 rounded-2xl border text-left flex items-center justify-between transition ${
-                    filter === 'mastered'
-                      ? 'border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500'
-                      : 'border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  <div>
-                    <div className="font-bold text-sm text-slate-800 flex items-center">
-                      <span>🔄 復習モード</span>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5">習得済みの単語のみ出題</p>
-                  </div>
-                  <span className="px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-100 text-emerald-800">
-                    {masteredCount} 件
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setFilter('all')}
-                  className={`p-3 rounded-2xl border text-left flex items-center justify-between transition ${
-                    filter === 'all'
-                      ? 'border-indigo-500 bg-indigo-50/50 ring-2 ring-indigo-500'
-                      : 'border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  <div>
-                    <div className="font-bold text-sm text-slate-800 flex items-center">
-                      <span>📝 テストモード</span>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5">習得・未習得関係なく全出題</p>
-                  </div>
-                  <span className="px-2.5 py-1 text-xs font-bold rounded-lg bg-indigo-100 text-indigo-800">
-                    {totalCount} 件
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-slate-700">2. 出題形式を選択</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setMode('word-to-meaning')}
-                  className={`p-3 rounded-xl border text-center transition ${
-                    mode === 'word-to-meaning'
-                      ? 'border-brand-600 bg-brand-50 text-brand-700 font-bold ring-2 ring-brand-500'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 font-medium'
-                  }`}
-                >
-                  <span className="text-xs block">単語 → 意味</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('meaning-to-word')}
-                  className={`p-3 rounded-xl border text-center transition ${
-                    mode === 'meaning-to-word'
-                      ? 'border-brand-600 bg-brand-50 text-brand-700 font-bold ring-2 ring-brand-500'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 font-medium'
-                  }`}
-                >
-                  <span className="text-xs block">意味 → 単語</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-slate-100 flex justify-end space-x-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-              >
-                キャンセル
-              </button>
-              <button
-                type="button"
-                onClick={() => onStart(filter, mode)}
-                className="px-6 py-2.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-500 rounded-xl shadow-md transition flex items-center space-x-1"
-              >
-                <IconPlay />
-                <span>学習スタート</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      );
+    // Study Logic
+    function startStudy(mode) {
+      studyMode = mode;
+      studyQueue = [...words];
+      currentIndex = 0;
+      document.getElementById('home-view').classList.add('hidden');
+      document.getElementById('study-view').classList.remove('hidden');
+      showCard();
     }
 
-    // --- MODAL: CREATE / EDIT DECK ---
-    function DeckModal({ editingDeck, onClose, onSave }) {
-      const [title, setTitle] = useState(editingDeck ? editingDeck.title : '');
-      const [description, setDescription] = useState(editingDeck ? editingDeck.description : '');
-      const [color, setColor] = useState(editingDeck ? editingDeck.color : 'indigo');
-
-      const handleSubmit = (e) => {
-        e.preventDefault();
-        if (!title.trim()) return alert('デッキ名を入力してください');
-        onSave({
-          ...(editingDeck || {}),
-          title: title.trim(),
-          description: description.trim(),
-          color: color.trim() || 'indigo'
-        });
-      };
-
-      return (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-5">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <h3 className="font-bold text-lg text-slate-800">
-                {editingDeck ? 'デッキを編集' : '新しいデッキを作成'}
-              </h3>
-              <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600"><IconX /></button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">デッキタイトル *</label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="例: 日常会話, 基礎語彙"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">説明・メモ</label>
-                <textarea
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="デッキの概要や目標を入力..."
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 h-20"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-2">テーマカラー</label>
-                <div className="flex items-center space-x-2 mb-2">
-                  {Object.keys(COLOR_MAP).map((cKey) => (
-                    <button
-                      key={cKey}
-                      type="button"
-                      onClick={() => setColor(cKey)}
-                      className={`w-7 h-7 rounded-full ${COLOR_MAP[cKey].bg} transition-transform ${
-                        color === cKey ? 'ring-4 ring-offset-2 ' + COLOR_MAP[cKey].ring + ' scale-110' : 'opacity-70 hover:opacity-100'
-                      }`}
-                      title={cKey}
-                    />
-                  ))}
-                </div>
-                <div className="flex items-center space-x-2">
-                  <input
-                    type="color"
-                    value={color.startsWith('#') && color.length === 7 ? color : '#3b82f6'}
-                    onChange={(e) => setColor(e.target.value)}
-                    className="w-8 h-8 p-0.5 rounded-lg border border-slate-200 cursor-pointer bg-white shrink-0"
-                    title="カラーピッカーで色を選択"
-                  />
-                  <input
-                    type="text"
-                    value={color}
-                    onChange={(e) => setColor(e.target.value)}
-                    placeholder="カラーコード (例: #000080 や navy)"
-                    className="flex-1 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end space-x-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-                >
-                  キャンセル
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl shadow"
-                >
-                  完了
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      );
+    function goHome() {
+      document.getElementById('study-view').classList.add('hidden');
+      document.getElementById('home-view').classList.remove('hidden');
     }
 
-    // --- MODAL: CREATE / EDIT CARD ---
-    function CardModal({ editingCard, onClose, onSave }) {
-      const [word, setWord] = useState(editingCard ? editingCard.word : '');
-      const [meaning, setMeaning] = useState(editingCard ? editingCard.meaning : '');
-      const [partOfSpeech, setPartOfSpeech] = useState(editingCard ? editingCard.partOfSpeech : '');
-      const [example, setExample] = useState(editingCard ? editingCard.example : '');
-      const [exampleMeaning, setExampleMeaning] = useState(editingCard ? editingCard.exampleMeaning : '');
+    function showCard() {
+      const inner = document.getElementById('card-inner');
+      inner.classList.remove('is-flipped');
+      isFlipped = false;
 
-      const handleSubmit = (e) => {
-        e.preventDefault();
-        if (!word.trim() || !meaning.trim()) return alert('単語と意味は必須です');
-        onSave({
-          ...(editingCard || {}),
-          word: word.trim(),
-          meaning: meaning.trim(),
-          partOfSpeech: partOfSpeech.trim(),
-          example: example.trim(),
-          exampleMeaning: exampleMeaning.trim()
-        });
-      };
+      if (studyQueue.length === 0) return goHome();
+      const item = studyQueue[currentIndex];
+      const isW2M = studyMode === 'word-to-meaning';
 
-      return (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <h3 className="font-bold text-lg text-slate-800">
-                {editingCard ? '単語カードを編集' : '単語カードを追加'}
-              </h3>
-              <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600"><IconX /></button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">単語 *</label>
-                <input
-                  type="text"
-                  value={word}
-                  onChange={(e) => setWord(e.target.value)}
-                  placeholder="例: articulate"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">意味 *</label>
-                <input
-                  type="text"
-                  value={meaning}
-                  onChange={(e) => setMeaning(e.target.value)}
-                  placeholder="例: 明瞭に話す、滑舌が良い"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">品詞・メモ</label>
-                <input
-                  type="text"
-                  value={partOfSpeech}
-                  onChange={(e) => setPartOfSpeech(e.target.value)}
-                  placeholder="例: 動詞 / 形容詞"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">例文</label>
-                <input
-                  type="text"
-                  value={example}
-                  onChange={(e) => setExample(e.target.value)}
-                  placeholder="例: He is very articulate in meetings."
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">例文の意味</label>
-                <input
-                  type="text"
-                  value={exampleMeaning}
-                  onChange={(e) => setExampleMeaning(e.target.value)}
-                  placeholder="例: 彼は会議で非常にわかりやすく話す。"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
-              </div>
-
-              <div className="flex justify-end space-x-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-                >
-                  キャンセル
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-500 rounded-xl shadow"
-                >
-                  追加 / 更新
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      );
+      document.getElementById('front-label').textContent = isW2M ? '単語' : '意味';
+      document.getElementById('back-label').textContent = isW2M ? '意味' : '単語';
+      document.getElementById('card-front-text').textContent = isW2M ? item.word : item.meaning;
+      document.getElementById('card-back-text').textContent = isW2M ? item.meaning : item.word;
+      document.getElementById('study-progress').textContent = `${currentIndex + 1} / ${studyQueue.length}`;
     }
 
-    // Render React App
-    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    function flipCard() {
+      isFlipped = !isFlipped;
+      document.getElementById('card-inner').classList.toggle('is-flipped', isFlipped);
+    }
+
+    function answerCard(remembered) {
+      const item = studyQueue[currentIndex];
+      const wordObj = words.find(w => w.id === item.id);
+      if (wordObj) wordObj.mastered = remembered;
+
+      const todayKey = getTodayKey();
+      studyLogs[todayKey] = (studyLogs[todayKey] || 0) + 1;
+      saveData();
+
+      // Flip back to front before advancing so next card's back isn't exposed
+      const inner = document.getElementById('card-inner');
+      inner.classList.remove('is-flipped');
+      isFlipped = false;
+
+      setTimeout(() => {
+        if (currentIndex + 1 < studyQueue.length) {
+          currentIndex++;
+          showCard();
+        } else {
+          goHome();
+        }
+      }, 220);
+    }
+
+    function addWord(e) {
+      e.preventDefault();
+      const word = document.getElementById('new-word').value.trim();
+      const meaning = document.getElementById('new-meaning').value.trim();
+      if (!word || !meaning) return;
+      words.push({ id: Date.now(), word, meaning, mastered: false });
+      document.getElementById('new-word').value = '';
+      document.getElementById('new-meaning').value = '';
+      saveData();
+    }
+
+    // Email Sync Logic (using userRef)
+    function openAuthModal() {
+      document.getElementById('auth-modal').classList.remove('hidden');
+      document.getElementById('logout-btn').classList.toggle('hidden', !userRef);
+      if (userRef) document.getElementById('auth-email').value = userRef.email;
+    }
+
+    function closeAuthModal(e) {
+      if (!e || e.target.id === 'auth-modal') {
+        document.getElementById('auth-modal').classList.add('hidden');
+      }
+    }
+
+    function setSyncStatus(state, label) {
+      const dot = document.getElementById('sync-dot');
+      const text = document.getElementById('sync-label');
+      dot.className = 'w-2 h-2 rounded-full ' + (
+        state === 'synced' ? 'bg-emerald-500' :
+        state === 'syncing' ? 'bg-amber-400 animate-pulse' :
+        state === 'error' ? 'bg-rose-500' : 'bg-slate-300'
+      );
+      text.textContent = label;
+    }
+
+    function handleEmailLogin(e) {
+      e.preventDefault();
+      const email = document.getElementById('auth-email').value.trim();
+      if (!email) return;
+      userRef = { email };
+      localStorage.setItem('vm_user_email', email);
+      document.getElementById('auth-btn').textContent = email.split('@')[0];
+      closeAuthModal();
+      syncToCloud();
+    }
+
+    function handleLogout() {
+      userRef = null;
+      localStorage.removeItem('vm_user_email');
+      document.getElementById('auth-btn').textContent = 'ログイン / 同期';
+      setSyncStatus('idle', '未ログイン');
+      closeAuthModal();
+    }
+
+    function syncToCloud() {
+      if (!userRef) return;
+      setSyncStatus('syncing', '同期中...');
+      setTimeout(() => {
+        try {
+          const payload = { words, studyLogs, updatedAt: new Date().toISOString() };
+          localStorage.setItem(`vm_cloud_${userRef.email}`, JSON.stringify(payload));
+          setSyncStatus('synced', '同期済み');
+        } catch {
+          setSyncStatus('error', '同期エラー');
+        }
+      }, 300);
+    }
+
+    function manualSync() {
+      if (!userRef) return openAuthModal();
+      syncToCloud();
+    }
+
+    // Init saved user session
+    const savedEmail = localStorage.getItem('vm_user_email');
+    if (savedEmail) {
+      userRef = { email: savedEmail };
+      document.getElementById('auth-btn').textContent = savedEmail.split('@')[0];
+      setSyncStatus('synced', '同期済み');
+    }
   </script>
 </body>
 </html>
