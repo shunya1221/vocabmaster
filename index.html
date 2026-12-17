@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VocabMaster - 単語フラッシュカード</title>
+  <title>VocabMaster</title>
   <!-- Webアプリ・ファビコンアイコン指定 -->
   <link rel="icon" href="icon.ico" type="image/png">
   <link rel="apple-touch-icon" href="icon.ico">
@@ -61,6 +61,59 @@
     }
     ::-webkit-scrollbar-thumb:hover {
       background: #94a3b8;
+    }
+  
+    /* =======================================================
+       CAT WINDOW CARD (横長バナー比率: ガラス132px / 全体158px)
+    ======================================================= */
+    .cat-window-card {
+      --wood-outer: #7c4d2b;
+      --wood-mid: #9c6639;
+      --wood-inner: #5c361c;
+      --sill-top: #b88252;
+      --sill-front: #8b5832;
+      position: relative;
+      border-radius: 16px;
+      background: linear-gradient(180deg, var(--wood-mid) 0%, var(--wood-outer) 100%);
+      padding: 8px 8px 0 8px;
+      box-shadow:
+        0 6px 18px rgba(15, 23, 42, 0.14),
+        inset 0 2px 0 rgba(255, 255, 255, 0.22),
+        inset 0 -2px 0 rgba(0, 0, 0, 0.22);
+      overflow: hidden;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      height: 158px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .cat-glass-frame {
+      position: relative;
+      width: 100%;
+      height: 132px;
+      border-radius: 9px 9px 2px 2px;
+      overflow: hidden;
+      border: 3px solid var(--wood-inner);
+      box-shadow: inset 0 6px 14px rgba(0, 0, 0, 0.22);
+      background: #0d1638;
+      cursor: pointer;
+    }
+
+    .cat-glass-frame canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* 木製の窓台（メッセージなしのすっきりデザイン） */
+    .cat-sill {
+      height: 18px;
+      margin: 0 -8px;
+      background: linear-gradient(180deg, var(--sill-top) 0%, var(--sill-front) 100%);
+      border-top: 1px solid rgba(255, 255, 255, 0.25);
+      box-shadow: inset 0 -2px 4px rgba(0, 0, 0, 0.22);
     }
   </style>
 </head>
@@ -1879,6 +1932,1384 @@
       );
     }
 
+
+    // --- CAT WINDOW CARD (黒猫の出窓：総学習済単語と本棚連動) ---
+    function CatWindowCard({ totalMasteredWords = 0, totalAllWords = 0 }) {
+      const glassFrameRef = useRef(null);
+      const canvasRef = useRef(null);
+      const wordsRef = useRef(totalMasteredWords);
+
+      useEffect(() => {
+        wordsRef.current = totalMasteredWords;
+      }, [totalMasteredWords]);
+
+      useEffect(() => {
+        const glassFrame = glassFrameRef.current;
+        const canvas = canvasRef.current;
+        if (!glassFrame || !canvas) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        const origAdd = glassFrame.addEventListener.bind(glassFrame);
+        const listeners = [];
+        const frameProxy = {
+          addEventListener: (type, fn, opts) => {
+            listeners.push([type, fn, opts]);
+            origAdd(type, fn, opts);
+          },
+        };
+
+      // =========================================================
+      // 1. Helpers & Spring Physics
+      // =========================================================
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const rand = (a, b) => a + Math.random() * (b - a);
+
+      class Spring {
+        constructor(val = 0, stiffness = 150, damping = 18) {
+          this.x = val;
+          this.v = 0;
+          this.target = val;
+          this.k = stiffness;
+          this.c = damping;
+        }
+        step(dt) {
+          const f = (this.target - this.x) * this.k - this.v * this.c;
+          this.v += f * dt;
+          this.x += this.v * dt;
+          return this.x;
+        }
+        snap(val) {
+          this.x = val;
+          this.target = val;
+          this.v = 0;
+        }
+      }
+
+      // 2-bone IK solver (NaN-safe)
+      function solveIK2(sx, sy, tx, ty, L1, L2, bendDir) {
+        const dx = tx - sx;
+        const dy = ty - sy;
+        const rawDist = Math.hypot(dx, dy);
+        const minD = Math.abs(L1 - L2) + 0.4;
+        const maxD = L1 + L2 - 0.4;
+        const d = clamp(rawDist, minD, maxD);
+        const baseAngle = Math.atan2(dy, dx);
+        const cosA = clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1);
+        const angleA = Math.acos(cosA);
+        const jAngle = baseAngle + bendDir * angleA;
+        const jx = sx + Math.cos(jAngle) * L1;
+        const jy = sy + Math.sin(jAngle) * L1;
+        const ex = rawDist > maxD ? sx + (dx / (rawDist || 1)) * maxD : tx;
+        const ey = rawDist > maxD ? sy + (dy / (rawDist || 1)) * maxD : ty;
+        return { jx, jy, ex, ey };
+      }
+
+      // Catmull-Rom spline sampler for silky-smooth seamless tail
+      function sampleCatmullRom(pts, samplesPerSeg = 4) {
+        if (pts.length < 2) return pts.slice();
+        const out = [];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p0 = pts[Math.max(0, i - 1)];
+          const p1 = pts[i];
+          const p2 = pts[i + 1];
+          const p3 = pts[Math.min(pts.length - 1, i + 2)];
+          for (let s = 0; s < samplesPerSeg; s++) {
+            const t = s / samplesPerSeg;
+            const t2 = t * t;
+            const t3 = t2 * t;
+            const x = 0.5 * (
+              2 * p1.x +
+              (-p0.x + p2.x) * t +
+              (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+              (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3
+            );
+            const y = 0.5 * (
+              2 * p1.y +
+              (-p0.y + p2.y) * t +
+              (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+              (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3
+            );
+            out.push({ x, y });
+          }
+        }
+        out.push({ x: pts[pts.length - 1].x, y: pts[pts.length - 1].y });
+        return out;
+      }
+
+      // =========================================================
+      // 2. Scene Config & Bookshelf State
+      // =========================================================
+      const cfg = {
+        forcedMode: 'auto',
+        mouseMode: 'active', // 'active' | 'whim' | 'off'
+        skyMode: 'auto',    // 'auto' | 'morning' | 'day' | 'evening' | 'night'
+        eyeMode: 'green',    // 'green' | 'gold' | 'none'
+        rain: false,
+        words: wordsRef.current || 0,
+      };
+
+      const viewport = { w: 518, h: 126, dpr: 1 };
+
+      function getShelfMetrics() {
+        const groundY = viewport.h - 2;
+        const w = clamp(viewport.w * 0.255, 96, 134);
+        const h = 54;
+        const x = viewport.w - w - 10;
+        const topY = groundY - h;
+        return { x, y: topY, w, h, topY, groundY };
+      }
+
+      // Books data (20 slots: 0..9 lower shelf, 10..19 upper shelf)
+      const BOOK_PALETTE = [
+        '#c2410c', '#1d4ed8', '#15803d', '#b45309', '#6d28d9',
+        '#be123c', '#0f766e', '#334155', '#a16207', '#4338ca',
+        '#9f1239', '#047857', '#1e40af', '#9a3412', '#4d7c0f',
+        '#7e22ce', '#0e7490', '#b91c1c', '#3f6212', '#475569'
+      ];
+      const bookHeights = Array.from({ length: 20 }, (_, i) => 0.72 + ((i * 37) % 10) * 0.025);
+      const bookDropAnim = Array.from({ length: 20 }, () => 1);
+      let prevBookCount = clamp(Math.floor((wordsRef.current || 0) / 100), 0, 20);
+
+      // Background stars & clouds & rain
+      const stars = Array.from({ length: 24 }, (_, i) => ({
+        x: ((i * 43 + 11) % 94) / 100 + 0.03,
+        y: ((i * 29 + 7) % 58) / 100 + 0.06,
+        r: (i % 3 === 0) ? 1.5 : 1.0,
+        phase: i * 0.9,
+      }));
+      const clouds = [
+        { x: 0.18, y: 24, s: 1.0, spd: 4.2 },
+        { x: 0.62, y: 38, s: 0.78, spd: 2.8 },
+      ];
+      const raindrops = Array.from({ length: 28 }, (_, i) => ({
+        x: (i / 28) * 1.1,
+        y: (i * 0.37) % 1,
+        spd: 1.55 + (i % 4) * 0.25,
+        len: 7 + (i % 3) * 3,
+      }));
+
+      // Pointer tracking (strictly tracks window-inside state)
+      const pointer = {
+        inside: false,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        speed: 0,
+        lastMoveTime: 0,
+      };
+
+      // =========================================================
+      // 3. Cat Entity (120Hz Spring-Driven + Seamless 7-Node Tail)
+      // =========================================================
+      const CAT_SCALE = 0.86;
+      const TAIL_NODES = 7;
+      const TAIL_SEG_LEN = 5.4 * CAT_SCALE;
+
+      const cat = {
+        x: 190,
+        y: 124,
+        vx: 0,
+        vy: 0,
+        onShelf: false,
+        inAir: false,
+        jumpStartX: 0,
+        jumpStartY: 0,
+        jumpTargetX: 0,
+        jumpTargetY: 0,
+        jumpT: 0,
+        jumpDur: 0.45,
+        jumpPeakY: 40,
+        jumpLandingShelf: false,
+        jumpAfterState: 'sit',
+
+        dir: 1, // 1 = right, -1 = left
+        visualDir: new Spring(1, 140, 16),
+
+        state: 'sit',
+        stateTimer: 4.5,
+        walkTargetX: 240,
+        walkPhase: 0,
+        groomPhase: 0,
+        batPhase: 0,
+        breathPhase: 0,
+
+        // Mouse reaction timers
+        mouseReactCooldown: 0,
+        mouseIgnoreRoll: false,
+        leapCooldown: 0,
+        happyTimer: 0,
+        annoyedTimer: 0,
+
+        // Eyes & blink
+        blinkTimer: 2.6,
+        blinkProgress: 0, // 0 open, 1 closed
+        lookX: new Spring(0, 120, 16),
+        lookY: new Spring(0, 120, 16),
+
+        // Posture springs (in cat-local space, facing right, scale=1, ground=0)
+        hipY: new Spring(-20, 160, 18),
+        shX: new Spring(14, 160, 18),
+        shY: new Spring(-22, 160, 18),
+        headX: new Spring(22, 175, 19),
+        headY: new Spring(-33, 175, 19),
+        headTilt: new Spring(0, 150, 17),
+        earFlat: new Spring(0, 180, 16),
+        bodyArch: new Spring(0, 140, 16),
+        squashY: new Spring(1, 220, 15),
+
+        // Limb springs (relative to cat origin x,y in unscaled local coords)
+        pawFLx: new Spring(16, 200, 20),
+        pawFLy: new Spring(0, 200, 20),
+        pawFRx: new Spring(12, 200, 20),
+        pawFRy: new Spring(0, 200, 20),
+        pawHLx: new Spring(-10, 200, 20),
+        pawHLy: new Spring(0, 200, 20),
+        pawHRx: new Spring(-6, 200, 20),
+        pawHRy: new Spring(0, 200, 20),
+
+        // 7-node world-space tail chain (Verlet-like damped spring chain)
+        tail: Array.from({ length: TAIL_NODES }, () => ({ x: 180, y: 105, vx: 0, vy: 0 })),
+        tailWavePhase: 0,
+      };
+
+      function initTailAtRoot() {
+        const root = getTailRootWorld();
+        for (let i = 0; i < TAIL_NODES; i++) {
+          cat.tail[i].x = root.x - cat.dir * i * TAIL_SEG_LEN * 0.85;
+          cat.tail[i].y = root.y - i * TAIL_SEG_LEN * 0.45;
+          cat.tail[i].vx = 0;
+          cat.tail[i].vy = 0;
+        }
+      }
+
+      function getTailRootWorld() {
+        // 胴体の奥（お尻の内側）にアンカーを置くことで付け根のつなぎ目を完全一体化
+        const f = cat.visualDir.x;
+        const localX = -10.5;
+        const localY = cat.hipY.x + 1.0;
+        return {
+          x: cat.x + localX * f * CAT_SCALE,
+          y: cat.y + localY * CAT_SCALE * cat.squashY.x,
+        };
+      }
+
+      // =========================================================
+      // 4. Behavior & Window-Inside Mouse Interaction Brain
+      // =========================================================
+      function startJump(targetX, targetY, landOnShelf, afterState = 'sit', peakLift = 34) {
+        cat.inAir = true;
+        cat.state = 'leap';
+        cat.jumpStartX = cat.x;
+        cat.jumpStartY = cat.y;
+        cat.jumpTargetX = targetX;
+        cat.jumpTargetY = targetY;
+        cat.jumpLandingShelf = landOnShelf;
+        cat.jumpAfterState = afterState;
+        cat.jumpT = 0;
+        const dist = Math.hypot(targetX - cat.x, targetY - cat.y);
+        cat.jumpDur = clamp(0.32 + dist / 340, 0.32, 0.56);
+        cat.jumpPeakY = Math.min(cat.y, targetY) - clamp(peakLift, 24, 52);
+        cat.jumpPeakY = Math.max(26, cat.jumpPeakY);
+        if (Math.abs(targetX - cat.x) > 4) {
+          cat.dir = targetX >= cat.x ? 1 : -1;
+        }
+        cat.squashY.v += 2.6;
+      }
+
+      function setCatState(next, duration = null) {
+        cat.state = next;
+        cat.stateTimer = duration !== null ? duration : rand(3.5, 7.5);
+        if (next === 'walk') {
+          const shelf = getShelfMetrics();
+          const minX = cat.onShelf ? shelf.x + 22 : 34;
+          const maxX = cat.onShelf ? shelf.x + shelf.w - 22 : shelf.x - 26;
+          cat.walkTargetX = rand(minX, Math.max(minX + 10, maxX));
+        }
+      }
+
+      function pickNextFreeBehavior() {
+        const shelf = getShelfMetrics();
+        if (cat.onShelf) {
+          const r = Math.random();
+          if (r < 0.30) {
+            // 本棚から床へ飛び降りる
+            const landX = clamp(shelf.x - rand(34, 84), 38, shelf.x - 24);
+            startJump(landX, shelf.groundY, false, 'walk', 24);
+            return;
+          }
+          if (r < 0.52) return setCatState('sit', rand(4, 7));
+          if (r < 0.72) return setCatState('groom', rand(3.2, 5.2));
+          if (r < 0.88) return setCatState('loaf', rand(5, 9));
+          return setCatState('sleep', rand(7, 12));
+        }
+
+        // 床での自由行動
+        const r = Math.random();
+        if (r < 0.14 && cfg.forcedMode === 'auto') {
+          // 本棚へ登る準備（まず本棚の左端付近まで歩く）
+          cat.state = 'approach_shelf';
+          cat.walkTargetX = clamp(shelf.x - 28, 40, shelf.x - 22);
+          cat.stateTimer = 6;
+          return;
+        }
+        if (r < 0.42) return setCatState('walk', rand(3.0, 6.5));
+        if (r < 0.58) return setCatState('sit', rand(3.5, 6.5));
+        if (r < 0.70) return setCatState('groom', rand(3.0, 5.0));
+        if (r < 0.80) return setCatState('loaf', rand(4.5, 8.0));
+        if (r < 0.88) return setCatState('stretch', rand(2.2, 3.0));
+        return setCatState('sleep', rand(6.5, 11.5));
+      }
+
+      function updateBrain(dt) {
+        const shelf = getShelfMetrics();
+        const minFloorX = 30;
+        const maxFloorX = shelf.x - 22;
+
+        if (cat.happyTimer > 0) cat.happyTimer = Math.max(0, cat.happyTimer - dt);
+        if (cat.annoyedTimer > 0) cat.annoyedTimer = Math.max(0, cat.annoyedTimer - dt);
+        if (cat.leapCooldown > 0) cat.leapCooldown = Math.max(0, cat.leapCooldown - dt);
+
+        // 1) 空中ジャンプ中
+        if (cat.inAir) {
+          cat.jumpT += dt / cat.jumpDur;
+          if (cat.jumpT >= 1) {
+            cat.inAir = false;
+            cat.x = cat.jumpTargetX;
+            cat.y = cat.jumpTargetY;
+            cat.onShelf = cat.jumpLandingShelf;
+            cat.squashY.v -= 4.2; // 着地ぷにっ
+            setCatState(cat.jumpAfterState, rand(2.5, 5.0));
+          } else {
+            const t = cat.jumpT;
+            const easeX = t;
+            cat.x = lerp(cat.jumpStartX, cat.jumpTargetX, easeX);
+            // 2次ベジェで滑らかな放物線
+            const inv = 1 - t;
+            const ctrlY = 2 * cat.jumpPeakY - 0.5 * (cat.jumpStartY + cat.jumpTargetY);
+            cat.y = inv * inv * cat.jumpStartY + 2 * inv * t * ctrlY + t * t * cat.jumpTargetY;
+          }
+          return;
+        }
+
+        // 2) マウスが窓の中にあるときのインタラクティブ反応！
+        const canReactToMouse =
+          pointer.inside &&
+          cfg.mouseMode !== 'off' &&
+          !(cfg.mouseMode === 'whim' && cat.mouseIgnoreRoll);
+
+        if (canReactToMouse) {
+          const dx = pointer.x - cat.x;
+          const absDx = Math.abs(dx);
+          const heightAboveFloor = cat.y - pointer.y;
+
+          // 睡眠中：カーソルがかなり近くて動いているときだけ起きる
+          if (cat.state === 'sleep' && cfg.forcedMode === 'auto') {
+            if (absDx < 80 && pointer.speed > 90) {
+              cat.state = 'sit';
+              cat.stateTimer = 3;
+            } else {
+              // 寝たまま少しだけ耳がピクッとする程度
+              return;
+            }
+          }
+
+          if (cat.state !== 'sleep' || cfg.forcedMode !== 'sleep') {
+            if (absDx > 8) cat.dir = dx >= 0 ? 1 : -1;
+
+            // 本棚の上にいるときに床の左側でカーソルを振ったら飛び降りて追いかける
+            if (cat.onShelf && pointer.x < shelf.x - 16 && pointer.speed > 75 && cat.leapCooldown <= 0) {
+              const landX = clamp(pointer.x, minFloorX, maxFloorX);
+              cat.leapCooldown = 1.6;
+              startJump(landX, shelf.groundY, false, 'chase', 26);
+              return;
+            }
+
+            // 床にいてカーソルが本棚の上にあるなら、本棚へ飛び乗って追う！
+            if (!cat.onShelf && pointer.x > shelf.x - 6 && pointer.y < shelf.topY + 14 && cat.leapCooldown <= 0) {
+              if (Math.abs(cat.x - (shelf.x - 26)) > 26) {
+                cat.state = 'chase';
+                cat.walkTargetX = shelf.x - 26;
+              } else {
+                cat.leapCooldown = 2.0;
+                startJump(clamp(pointer.x, shelf.x + 22, shelf.x + shelf.w - 22), shelf.topY, true, 'bat', 28);
+                return;
+              }
+            } else {
+              // 通常の窓内マウス反応（距離と高さで切替）
+              const minX = cat.onShelf ? shelf.x + 18 : minFloorX;
+              const maxX = cat.onShelf ? shelf.x + shelf.w - 18 : maxFloorX;
+              const clampedTargetX = clamp(pointer.x, minX, maxX);
+
+              if (absDx > 64) {
+                // 駆け寄り（chase）
+                cat.state = 'chase';
+                cat.walkTargetX = clampedTargetX;
+              } else if (heightAboveFloor > 42 && absDx < 58) {
+                // カーソルが高めにある → 立ち上がり（reach）or 飛びかかり（leap）
+                if (pointer.speed > 130 && cat.leapCooldown <= 0 && !cat.onShelf && heightAboveFloor > 50) {
+                  cat.leapCooldown = 1.8;
+                  const jumpToX = clamp(pointer.x - cat.dir * 8, minFloorX, maxFloorX);
+                  startJump(jumpToX, shelf.groundY, false, 'bat', clamp(heightAboveFloor - 12, 26, 48));
+                  return;
+                }
+                cat.state = 'reach';
+              } else if (absDx <= 46 && heightAboveFloor <= 44) {
+                // すぐ目の前 → 猫パンチ（bat）でじゃれる
+                cat.state = 'bat';
+                cat.batPhase += dt * (pointer.speed > 40 ? 9.5 : 5.5);
+              } else {
+                // 中距離で低く狙う（crouch）
+                cat.state = 'crouch';
+                if (pointer.speed > 170 && cat.leapCooldown <= 0 && !cat.onShelf) {
+                  cat.leapCooldown = 1.8;
+                  startJump(clampedTargetX, shelf.groundY, false, 'bat', 34);
+                  return;
+                }
+              }
+            }
+
+            // chase中の移動処理
+            if (cat.state === 'chase') {
+              const stepDir = Math.sign(cat.walkTargetX - cat.x);
+              const spd = 76;
+              if (Math.abs(cat.walkTargetX - cat.x) > 4) {
+                cat.dir = stepDir;
+                cat.x = clamp(cat.x + stepDir * spd * dt, cat.onShelf ? shelf.x + 18 : minFloorX, cat.onShelf ? shelf.x + shelf.w - 18 : maxFloorX);
+                cat.walkPhase += dt * 9.8;
+              } else {
+                cat.state = 'crouch';
+              }
+            }
+            return;
+          }
+        }
+
+        // 3) マウスが窓外（または無視モード）の自由行動
+        if (['chase', 'reach', 'bat', 'crouch'].includes(cat.state)) {
+          setCatState('sit', rand(2.5, 4.5));
+        }
+
+        // 本棚へ登るための接近中
+        if (cat.state === 'approach_shelf') {
+          const dist = cat.walkTargetX - cat.x;
+          if (Math.abs(dist) > 5) {
+            cat.dir = Math.sign(dist);
+            cat.x = clamp(cat.x + cat.dir * 46 * dt, minFloorX, maxFloorX);
+            cat.walkPhase += dt * 7.2;
+          } else {
+            const landX = rand(shelf.x + 24, shelf.x + shelf.w - 24);
+            startJump(landX, shelf.topY, true, 'sit', 28);
+          }
+          return;
+        }
+
+        // 通常の歩き
+        if (cat.state === 'walk') {
+          const minX = cat.onShelf ? shelf.x + 20 : minFloorX;
+          const maxX = cat.onShelf ? shelf.x + shelf.w - 20 : maxFloorX;
+          const dist = cat.walkTargetX - cat.x;
+          if (Math.abs(dist) > 4) {
+            cat.dir = Math.sign(dist);
+            cat.x = clamp(cat.x + cat.dir * 38 * dt, minX, maxX);
+            cat.walkPhase += dt * 6.2;
+          } else {
+            if (cfg.forcedMode === 'walk') {
+              cat.walkTargetX = rand(minX, Math.max(minX + 10, maxX));
+            } else {
+              setCatState('sit', rand(3.0, 6.0));
+            }
+          }
+        }
+
+        if (cat.state === 'groom') {
+          cat.groomPhase += dt * 5.2;
+        }
+
+        // 自動ステート遷移
+        if (cfg.forcedMode === 'auto') {
+          cat.stateTimer -= dt;
+          if (cat.stateTimer <= 0) {
+            pickNextFreeBehavior();
+          }
+        }
+      }
+
+      // =========================================================
+      // 5. Posture Targets & 7-Node Seamless Tail Physics (120Hz)
+      // =========================================================
+      function updatePostureAndTail(dt) {
+        cat.breathPhase += dt * (cat.state === 'sleep' ? 1.8 : 2.8);
+        const breath = Math.sin(cat.breathPhase);
+
+        // Blink
+        cat.blinkTimer -= dt;
+        if (cat.state === 'sleep' || cat.happyTimer > 0) {
+          cat.blinkProgress = lerp(cat.blinkProgress, 1, dt * 14);
+        } else if (cat.blinkTimer <= 0) {
+          cat.blinkProgress = 1;
+          if (cat.blinkTimer <= -0.14) {
+            cat.blinkTimer = rand(2.4, 5.2);
+          }
+        } else {
+          cat.blinkProgress = lerp(cat.blinkProgress, 0, dt * 18);
+        }
+
+        // Smooth direction flip
+        cat.visualDir.target = cat.dir;
+        cat.visualDir.step(dt);
+
+        // Eye & head tracking toward mouse when inside window
+        let headLookPitch = 0;
+        if (pointer.inside && cfg.mouseMode !== 'off' && cat.state !== 'sleep') {
+          const dx = (pointer.x - cat.x) * cat.dir;
+          const dy = pointer.y - (cat.y - 28 * CAT_SCALE);
+          cat.lookX.target = clamp(dx / 60, -1, 1);
+          cat.lookY.target = clamp(dy / 50, -1, 1);
+          headLookPitch = clamp(dy / 90, -0.45, 0.35);
+        } else {
+          cat.lookX.target = 0;
+          cat.lookY.target = 0;
+        }
+        cat.lookX.step(dt);
+        cat.lookY.step(dt);
+
+        // Default standing targets (facing right, scale 1)
+        let hipY = -19, shX = 14, shY = -20, headX = 23, headY = -30, headTilt = headLookPitch;
+        let earFlat = cat.annoyedTimer > 0 ? 0.85 : 0;
+        let bodyArch = 0;
+        let fLx = 16, fLy = 0, fRx = 11, fRy = 0, hLx = -11, hLy = 0, hRx = -6, hRy = 0;
+
+        const st = cat.state;
+        if (st === 'walk' || st === 'chase' || st === 'approach_shelf') {
+          const p = cat.walkPhase;
+          const stride = st === 'chase' ? 9.5 : 7.0;
+          const liftH = st === 'chase' ? 6.5 : 4.6;
+          const stepFoot = (ph, baseX) => {
+            const s = Math.sin(ph);
+            const c = Math.cos(ph);
+            return { x: baseX + s * stride, y: c > 0 ? -c * liftH : 0 };
+          };
+          const fl = stepFoot(p, 14);
+          const fr = stepFoot(p + Math.PI, 13);
+          const hl = stepFoot(p + Math.PI * 0.55, -10);
+          const hr = stepFoot(p + Math.PI * 1.55, -9);
+          fLx = fl.x; fLy = fl.y;
+          fRx = fr.x; fRy = fr.y;
+          hLx = hl.x; hLy = hl.y;
+          hRx = hr.x; hRy = hr.y;
+          const bob = Math.abs(Math.sin(p)) * 1.6;
+          hipY = -19 - bob;
+          shY = -20 - bob * 0.8;
+          shX = 14;
+          headX = 23.5;
+          headY = -29 - bob * 0.6;
+        } else if (st === 'sit') {
+          hipY = -11;
+          shX = 9; shY = -24 + breath * 0.5;
+          headX = 14; headY = -36 + breath * 0.6;
+          fLx = 13; fLy = 0;
+          fRx = 9; fRy = 0;
+          hLx = -9; hLy = -1;
+          hRx = -4; hRy = -1;
+        } else if (st === 'groom') {
+          const g = Math.sin(cat.groomPhase);
+          hipY = -11;
+          shX = 8; shY = -23;
+          headX = 14 + g * 1.8;
+          headY = -32 + Math.abs(g) * 2.5;
+          headTilt = 0.25 + g * 0.14;
+          fLx = 12; fLy = 0;
+          fRx = 16 + g * 2.5; fRy = -24 - g * 4.5; // 顔を洗う前足
+          hLx = -9; hLy = -1;
+          hRx = -4; hRy = -1;
+        } else if (st === 'loaf') {
+          hipY = -10 + breath * 0.4;
+          shX = 12; shY = -12 + breath * 0.5;
+          headX = 20; headY = -22 + breath * 0.5;
+          fLx = 15; fLy = -1; fRx = 11; fRy = -1;
+          hLx = -9; hLy = -1; hRx = -5; hRy = -1;
+        } else if (st === 'sleep') {
+          hipY = -8 + breath * 0.6;
+          shX = 11; shY = -9 + breath * 0.7;
+          headX = 19; headY = -11 + breath * 0.4;
+          headTilt = 0.35;
+          fLx = 15; fLy = -1; fRx = 12; fRy = -1;
+          hLx = -9; hLy = -1; hRx = -5; hRy = -1;
+        } else if (st === 'stretch') {
+          hipY = -22;
+          shX = 15; shY = -11;
+          headX = 24; headY = -17;
+          bodyArch = -4.5;
+          fLx = 26; fLy = 0; fRx = 22; fRy = 0;
+          hLx = -12; hLy = 0; hRx = -8; hRy = 0;
+        } else if (st === 'crouch') {
+          const wiggle = Math.sin(cat.breathPhase * 3.8) * 1.4;
+          hipY = -13 + wiggle * 0.4;
+          shX = 15; shY = -13;
+          headX = 25; headY = -19;
+          earFlat = 0.25;
+          fLx = 18; fLy = 0; fRx = 14; fRy = 0;
+          hLx = -12; hLy = 0; hRx = -7; hRy = 0;
+        } else if (st === 'reach') {
+          // 後ろ足でスッと立ち上がってカーソルへ前足を伸ばす
+          const wave = Math.sin(cat.breathPhase * 3.0) * 3.0;
+          hipY = -14;
+          shX = 4; shY = -34;
+          headX = 9; headY = -45;
+          headTilt = -0.35;
+          fLx = 14 + wave * 0.4; fLy = -44 - Math.abs(wave);
+          fRx = 12 - wave * 0.3; fRy = -38 + wave * 0.6;
+          hLx = -7; hLy = 0;
+          hRx = -1; hRy = 0;
+        } else if (st === 'bat') {
+          // お座り姿勢から素早い猫パンチ！
+          const s = Math.sin(cat.batPhase);
+          hipY = -11;
+          shX = 10; shY = -24;
+          headX = 16; headY = -35;
+          fLx = 13; fLy = 0;
+          fRx = 22 + s * 8.5;
+          fRy = -18 - Math.max(0, s) * 12;
+          hLx = -9; hLy = -1;
+          hRx = -4; hRy = -1;
+        } else if (st === 'leap') {
+          const t = cat.jumpT;
+          const rising = t < 0.5;
+          hipY = -18;
+          shX = 15; shY = rising ? -26 : -16;
+          headX = 25; headY = rising ? -35 : -24;
+          headTilt = rising ? -0.25 : 0.25;
+          fLx = rising ? 27 : 22; fLy = rising ? -16 : 2;
+          fRx = rising ? 23 : 19; fRy = rising ? -12 : 1;
+          hLx = rising ? -20 : -14; hLy = rising ? 6 : -5;
+          hRx = rising ? -17 : -11; hRy = rising ? 4 : -4;
+        }
+
+        // Apply targets to springs
+        cat.hipY.target = hipY; cat.hipY.step(dt);
+        cat.shX.target = shX;   cat.shX.step(dt);
+        cat.shY.target = shY;   cat.shY.step(dt);
+        cat.headX.target = headX; cat.headX.step(dt);
+        cat.headY.target = headY; cat.headY.step(dt);
+        cat.headTilt.target = headTilt; cat.headTilt.step(dt);
+        cat.earFlat.target = earFlat; cat.earFlat.step(dt);
+        cat.bodyArch.target = bodyArch; cat.bodyArch.step(dt);
+        cat.squashY.target = 1; cat.squashY.step(dt);
+
+        cat.pawFLx.target = fLx; cat.pawFLx.step(dt);
+        cat.pawFLy.target = fLy; cat.pawFLy.step(dt);
+        cat.pawFRx.target = fRx; cat.pawFRy.target = fRy;
+        cat.pawFRx.step(dt); cat.pawFRy.step(dt);
+        cat.pawHLx.target = hLx; cat.pawHLy.target = hLy;
+        cat.pawHLx.step(dt); cat.pawHLy.step(dt);
+        cat.pawHRx.target = hRx; cat.pawHRy.target = hRy;
+        cat.pawHRx.step(dt); cat.pawHRy.step(dt);
+
+        // 7-node smooth physics tail
+        const tailSpeed =
+          cat.annoyedTimer > 0 ? 11.5 :
+          cat.happyTimer > 0 ? 7.2 :
+          (st === 'crouch' || st === 'bat' || st === 'reach') ? 6.0 :
+          st === 'sleep' ? 1.4 : 3.0;
+        cat.tailWavePhase += dt * tailSpeed;
+
+        const root = getTailRootWorld();
+        cat.tail[0].x = root.x;
+        cat.tail[0].y = root.y;
+
+        const backDir = -Math.sign(cat.visualDir.x || cat.dir);
+        const shelf = getShelfMetrics();
+        const floorLimitY = (cat.onShelf ? shelf.topY : shelf.groundY) - 2.5;
+
+        // Desired graceful tail curve depending on state
+        for (let i = 1; i < TAIL_NODES; i++) {
+          const frac = i / (TAIL_NODES - 1);
+          const prev = cat.tail[i - 1];
+          const node = cat.tail[i];
+
+          let aimAngle;
+          if (st === 'sleep' || st === 'loaf') {
+            // 地面に沿うようにくるんと丸める
+            const wag = Math.sin(cat.tailWavePhase - frac * 1.5) * (cat.annoyedTimer > 0 ? 0.55 : 0.08);
+            aimAngle = (backDir > 0 ? 0.15 : Math.PI - 0.15) + wag * frac;
+          } else if (st === 'crouch') {
+            // 低く構えて先端がクネクネ
+            const wag = Math.sin(cat.tailWavePhase - frac * 2.2) * 0.42;
+            aimAngle = (backDir > 0 ? 0.05 : Math.PI - 0.05) + wag;
+          } else if (st === 'sit' || st === 'groom' || st === 'bat') {
+            // 後ろへ伸びて先端がふんわり持ち上がるS字
+            const wag = Math.sin(cat.tailWavePhase - frac * 1.8) * 0.28;
+            const base = backDir > 0 ? -0.15 - frac * 0.65 : Math.PI + 0.15 + frac * 0.65;
+            aimAngle = base + wag;
+          } else {
+            // 歩き・伸び・ごきげん：優雅に持ち上がる弧
+            const wag = Math.sin(cat.tailWavePhase - frac * 1.9) * 0.26;
+            const lift = (cat.happyTimer > 0 || st === 'stretch') ? -1.35 : -0.95;
+            const base = backDir > 0
+              ? lerp(-0.35, lift, frac)
+              : lerp(Math.PI + 0.35, Math.PI - lift, frac);
+            aimAngle = base + wag;
+          }
+
+          const desiredX = prev.x + Math.cos(aimAngle) * TAIL_SEG_LEN;
+          const desiredY = prev.y + Math.sin(aimAngle) * TAIL_SEG_LEN;
+
+          const stiffness = lerp(110, 42, frac);
+          const damping = lerp(14, 9, frac);
+          node.vx += ((desiredX - node.x) * stiffness - node.vx * damping) * dt;
+          node.vy += ((desiredY - node.y) * stiffness - node.vy * damping) * dt;
+          node.x += node.vx * dt;
+          node.y += node.vy * dt;
+
+          // Distance constraint to prevent stretching or bunching
+          const dx = node.x - prev.x;
+          const dy = node.y - prev.y;
+          const d = Math.hypot(dx, dy) || 0.001;
+          node.x = prev.x + (dx / d) * TAIL_SEG_LEN;
+          node.y = prev.y + (dy / d) * TAIL_SEG_LEN;
+
+          // Keep above floor/shelf
+          if (!cat.inAir && node.y > floorLimitY) {
+            node.y = floorLimitY;
+          }
+        }
+      }
+
+      // =========================================================
+      // 6. Rendering: Sky, Town, Bookshelf, Seamless Cat
+      // =========================================================
+      function resolveSky() {
+        if (cfg.skyMode !== 'auto') return cfg.skyMode;
+        const h = new Date().getHours();
+        if (h >= 5 && h < 10) return 'morning';
+        if (h >= 10 && h < 17) return 'day';
+        if (h >= 17 && h < 19) return 'evening';
+        return 'night';
+      }
+
+      function drawBackground(timeSec, sky) {
+        const { w, h } = viewport;
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        if (sky === 'morning') {
+          grad.addColorStop(0, '#6fa8dc');
+          grad.addColorStop(0.55, '#c8d9f0');
+          grad.addColorStop(1, '#ffcca3');
+        } else if (sky === 'day') {
+          grad.addColorStop(0, '#4ea3ec');
+          grad.addColorStop(0.6, '#90cbf9');
+          grad.addColorStop(1, '#d8f1ff');
+        } else if (sky === 'evening') {
+          grad.addColorStop(0, '#434685');
+          grad.addColorStop(0.45, '#a86487');
+          grad.addColorStop(0.8, '#ec8a60');
+          grad.addColorStop(1, '#ffd07a');
+        } else {
+          grad.addColorStop(0, '#0c1535');
+          grad.addColorStop(0.62, '#1b2c60');
+          grad.addColorStop(1, '#2b3f74');
+        }
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Stars & Moon (night)
+        if (sky === 'night') {
+          for (const s of stars) {
+            const alpha = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(timeSec * 2.2 + s.phase));
+            ctx.fillStyle = `rgba(254, 249, 195, ${alpha.toFixed(2)})`;
+            ctx.fillRect(Math.round(s.x * w), Math.round(s.y * h), s.r * 2, s.r * 2);
+          }
+          // Crescent moon
+          const mx = w * 0.74;
+          const my = 24;
+          ctx.save();
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.arc(mx, my, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#14224b';
+          ctx.beginPath();
+          ctx.arc(mx + 4.5, my - 2.5, 9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else {
+          // Sun glow (morning/evening)
+          if (sky === 'morning' || sky === 'evening') {
+            const sx = sky === 'morning' ? w * 0.22 : w * 0.68;
+            const sy = sky === 'morning' ? 54 : 62;
+            const sg = ctx.createRadialGradient(sx, sy, 2, sx, sy, 24);
+            sg.addColorStop(0, 'rgba(255, 243, 196, 0.95)');
+            sg.addColorStop(1, 'rgba(255, 210, 140, 0)');
+            ctx.fillStyle = sg;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 24, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          // Soft drifting clouds
+          ctx.fillStyle = sky === 'evening' ? 'rgba(255, 224, 200, 0.45)' : 'rgba(255, 255, 255, 0.72)';
+          for (const c of clouds) {
+            const cx = ((c.x * w + timeSec * c.spd) % (w + 90)) - 45;
+            const cy = c.y;
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, 22 * c.s, 7 * c.s, 0, 0, Math.PI * 2);
+            ctx.ellipse(cx - 10 * c.s, cy + 2, 13 * c.s, 5.5 * c.s, 0, 0, Math.PI * 2);
+            ctx.ellipse(cx + 12 * c.s, cy + 2, 14 * c.s, 5.5 * c.s, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Distant hills & town skyline
+        const base = h;
+        ctx.fillStyle =
+          sky === 'night' ? '#172347' :
+          sky === 'evening' ? '#584066' :
+          sky === 'morning' ? '#8ca8c9' : '#7fb5df';
+        ctx.beginPath();
+        ctx.moveTo(0, base);
+        ctx.lineTo(0, base - 26);
+        ctx.lineTo(w * 0.14, base - 34);
+        ctx.lineTo(w * 0.30, base - 25);
+        ctx.lineTo(w * 0.48, base - 37);
+        ctx.lineTo(w * 0.68, base - 28);
+        ctx.lineTo(w * 0.86, base - 36);
+        ctx.lineTo(w, base - 29);
+        ctx.lineTo(w, base);
+        ctx.closePath();
+        ctx.fill();
+
+        // Near roofs
+        ctx.fillStyle =
+          sky === 'night' ? '#0f1730' :
+          sky === 'evening' ? '#3d2c4d' :
+          sky === 'morning' ? '#627d9e' : '#5e96c4';
+        const step = w / 16;
+        ctx.beginPath();
+        ctx.moveTo(0, base);
+        ctx.lineTo(0, base - 14);
+        const roofPts = [14, 24, 18, 12, 22, 22, 14, 20, 26, 16, 14, 23, 18, 12, 20, 16];
+        for (let i = 0; i < roofPts.length; i++) {
+          ctx.lineTo(i * step, base - roofPts[i]);
+          ctx.lineTo((i + 1) * step, base - roofPts[i]);
+        }
+        ctx.lineTo(w, base);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm house lights in evening/night
+        if (sky === 'night' || sky === 'evening') {
+          ctx.fillStyle = sky === 'night' ? 'rgba(254, 240, 138, 0.78)' : 'rgba(254, 215, 170, 0.65)';
+          const lit = [1, 4, 5, 8, 11, 14];
+          for (const idx of lit) {
+            const lx = idx * step + step * 0.25;
+            const ly = base - roofPts[idx] + 5;
+            ctx.fillRect(lx, ly, 3.5, 4);
+            ctx.fillRect(lx + 6, ly, 3.5, 4);
+          }
+        }
+
+        // Window mullion (center wooden divider)
+        ctx.fillStyle = 'rgba(92, 54, 28, 0.52)';
+        ctx.fillRect(Math.round(w * 0.5) - 3, 0, 6, h);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.fillRect(Math.round(w * 0.5) - 3, 0, 1.5, h);
+
+        // Rain overlay
+        if (cfg.rain) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+          ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          for (const r of raindrops) {
+            const rx = ((r.x + timeSec * 0.12) % 1.05) * w;
+            const ry = ((r.y + timeSec * r.spd) % 1.15) * h - 10;
+            ctx.moveTo(rx, ry);
+            ctx.lineTo(rx - 2.5, ry + r.len);
+          }
+          ctx.stroke();
+        }
+
+        // Subtle glass shine
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+        ctx.beginPath();
+        ctx.moveTo(w * 0.08, 0);
+        ctx.lineTo(w * 0.22, 0);
+        ctx.lineTo(w * 0.06, h);
+        ctx.lineTo(-w * 0.04, h);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawBookshelf(dt) {
+        const s = getShelfMetrics();
+        const bookCount = clamp(Math.floor((wordsRef.current || 0) / 100), 0, 20);
+
+        if (bookCount > prevBookCount) {
+          for (let i = prevBookCount; i < bookCount; i++) bookDropAnim[i] = 0;
+        }
+        prevBookCount = bookCount;
+
+        for (let i = 0; i < 20; i++) {
+          if (bookDropAnim[i] < 1) {
+            bookDropAnim[i] = Math.min(1, bookDropAnim[i] + dt * 4.5);
+          }
+        }
+
+        // Shelf back panel
+        ctx.fillStyle = '#4a2c18';
+        ctx.fillRect(s.x + 2, s.y + 2, s.w - 4, s.h - 2);
+
+        // Shelf inner recess shadow
+        ctx.fillStyle = '#361e0f';
+        ctx.fillRect(s.x + 5, s.y + 5, s.w - 10, 21);
+        ctx.fillRect(s.x + 5, s.y + 29, s.w - 10, 21);
+
+        // Books (Lower 0..9 -> Upper 10..19, left to right)
+        const innerW = s.w - 12;
+        const slotW = innerW / 10;
+        for (let i = 0; i < bookCount; i++) {
+          const isUpper = i >= 10;
+          const col = i % 10;
+          const shelfBottom = isUpper ? (s.y + 26) : (s.y + 50);
+          const maxBh = 19;
+          const bh = Math.round(maxBh * bookHeights[i]);
+          const bw = Math.max(5, slotW - 1.4);
+          const bx = s.x + 6 + col * slotW + 0.6;
+          // Bounce drop easing
+          const t = bookDropAnim[i];
+          const bounce = t < 1 ? (1 - t) * (1 - t) * 14 : 0;
+          const by = shelfBottom - bh - bounce;
+
+          ctx.fillStyle = BOOK_PALETTE[i % BOOK_PALETTE.length];
+          ctx.fillRect(bx, by, bw, bh);
+          // Spine highlight & band
+          ctx.fillStyle = 'rgba(255,255,255,0.22)';
+          ctx.fillRect(bx + 1, by + 1, 1.2, bh - 2);
+          ctx.fillStyle = 'rgba(255,245,215,0.45)';
+          ctx.fillRect(bx + 1, by + 3, bw - 2, 1.5);
+        }
+
+        // Wooden frame & middle plank & top board
+        ctx.fillStyle = '#8b5732';
+        ctx.fillRect(s.x, s.y, s.w, 5);           // Top plank
+        ctx.fillRect(s.x, s.y + 26, s.w, 3.5);    // Middle divider
+        ctx.fillRect(s.x, s.y + s.h - 4, s.w, 4); // Bottom
+        ctx.fillRect(s.x, s.y, 5, s.h);           // Left wall
+        ctx.fillRect(s.x + s.w - 5, s.y, 5, s.h); // Right wall
+
+        // Top highlight for depth
+        ctx.fillStyle = 'rgba(255, 224, 188, 0.35)';
+        ctx.fillRect(s.x + 1, s.y, s.w - 2, 1.5);
+      }
+
+      // Draw a seamless tapered limb (single filled closed polygon, zero joint seams)
+      function drawSeamlessLimb(sx, sy, jx, jy, ex, ey, r0, r1, r2) {
+        const pts = [
+          { x: sx, y: sy, r: r0 },
+          { x: jx, y: jy, r: r1 },
+          { x: ex, y: ey, r: r2 },
+        ];
+        // Build smooth midline via quadratic curve through joint
+        const dense = [];
+        const N = 10;
+        for (let i = 0; i <= N; i++) {
+          const t = i / N;
+          const inv = 1 - t;
+          const x = inv * inv * pts[0].x + 2 * inv * t * pts[1].x + t * t * pts[2].x;
+          const y = inv * inv * pts[0].y + 2 * inv * t * pts[1].y + t * t * pts[2].y;
+          const r = inv * inv * r0 + 2 * inv * t * r1 + t * t * r2;
+          dense.push({ x, y, r });
+        }
+        fillTaperedRibbon(dense);
+      }
+
+      // Unified smooth tapered ribbon filler (used for BOTH tail and limbs -> 0 visible seams)
+      function fillTaperedRibbon(samples) {
+        const n = samples.length;
+        if (n < 2) return;
+        const left = [];
+        const right = [];
+        for (let i = 0; i < n; i++) {
+          const prev = samples[Math.max(0, i - 1)];
+          const next = samples[Math.min(n - 1, i + 1)];
+          const tx = next.x - prev.x;
+          const ty = next.y - prev.y;
+          const len = Math.hypot(tx, ty) || 1;
+          const nx = -ty / len;
+          const ny = tx / len;
+          const r = samples[i].r;
+          left.push({ x: samples[i].x + nx * r, y: samples[i].y + ny * r });
+          right.push({ x: samples[i].x - nx * r, y: samples[i].y - ny * r });
+        }
+
+        const tip = samples[n - 1];
+        const tipPrev = samples[n - 2];
+        const tipAng = Math.atan2(tip.y - tipPrev.y, tip.x - tipPrev.x);
+        const base = samples[0];
+        const baseNext = samples[1];
+        const baseAng = Math.atan2(base.y - baseNext.y, base.x - baseNext.x);
+
+        ctx.beginPath();
+        ctx.moveTo(left[0].x, left[0].y);
+        for (let i = 1; i < n; i++) ctx.lineTo(left[i].x, left[i].y);
+        // Smooth rounded tip cap
+        for (let k = 1; k <= 5; k++) {
+          const a = tipAng + Math.PI * 0.5 - (Math.PI * k) / 6;
+          ctx.lineTo(tip.x + Math.cos(a) * tip.r, tip.y + Math.sin(a) * tip.r);
+        }
+        for (let i = n - 1; i >= 0; i--) ctx.lineTo(right[i].x, right[i].y);
+        // Smooth rounded root cap (hidden deep inside torso)
+        for (let k = 1; k <= 4; k++) {
+          const a = baseAng - Math.PI * 0.5 + (Math.PI * k) / 5;
+          ctx.lineTo(base.x + Math.cos(a) * base.r, base.y + Math.sin(a) * base.r);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      function drawSeamlessTail(fillColor) {
+        const densePts = sampleCatmullRom(cat.tail, 4);
+        const total = densePts.length - 1;
+        const ribbon = densePts.map((p, i) => {
+          const t = i / (total || 1);
+          // 根元はしっかり太く、先端に向けて滑らかに細くなる連続テーパー
+          const r = CAT_SCALE * (4.1 * (1 - 0.54 * Math.pow(t, 0.85)));
+          return { x: p.x, y: p.y, r };
+        });
+        ctx.fillStyle = fillColor;
+        fillTaperedRibbon(ribbon);
+      }
+
+      function drawCat(sky) {
+        const f = cat.visualDir.x;
+        const flipSign = f >= 0 ? 1 : -1;
+        const sx = (lx) => cat.x + lx * f * CAT_SCALE;
+        const sy = (ly) => cat.y + ly * CAT_SCALE * cat.squashY.x;
+
+        const fillMain = '#17171e';
+        const fillBack = '#111117';
+
+        // Ground contact shadow
+        if (!cat.inAir) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(cat.x + 2 * f * CAT_SCALE, cat.y + 0.5, 20 * CAT_SCALE, 3.0 * CAT_SCALE, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 1) Seamless Tail (drawn behind body, root embedded deeply inside hip)
+        drawSeamlessTail(fillMain);
+
+        // Compute key joint coordinates in world space
+        const hipX = sx(-9.5), hipY = sy(cat.hipY.x);
+        const shX = sx(cat.shX.x), shY = sy(cat.shY.x);
+        const headX = sx(cat.headX.x), headY = sy(cat.headY.x);
+
+        const L_f1 = 10.5 * CAT_SCALE, L_f2 = 10.5 * CAT_SCALE;
+        const L_h1 = 11.2 * CAT_SCALE, L_h2 = 11.2 * CAT_SCALE;
+
+        // 2) Far-side limbs (subtle depth)
+        const ikHL = solveIK2(hipX, hipY, sx(cat.pawHLx.x), sy(cat.pawHLy.x), L_h1, L_h2, flipSign);
+        const ikFL = solveIK2(shX, shY, sx(cat.pawFLx.x), sy(cat.pawFLy.x), L_f1, L_f2, -flipSign);
+        ctx.fillStyle = fillBack;
+        drawSeamlessLimb(hipX, hipY, ikHL.jx, ikHL.jy, ikHL.ex, ikHL.ey, 4.4 * CAT_SCALE, 2.7 * CAT_SCALE, 2.1 * CAT_SCALE);
+        drawSeamlessLimb(shX, shY, ikFL.jx, ikFL.jy, ikFL.ex, ikFL.ey, 3.8 * CAT_SCALE, 2.4 * CAT_SCALE, 2.0 * CAT_SCALE);
+
+        // 3) Smooth Torso & Neck (single organic silhouette)
+        ctx.fillStyle = fillMain;
+        const arch = cat.bodyArch.x * CAT_SCALE;
+        const midX = (hipX + shX) * 0.5;
+        const midY = (hipY + shY) * 0.5;
+        const bodyAng = Math.atan2(shY - hipY, shX - hipX);
+        const perpX = -Math.sin(bodyAng) * flipSign;
+        const perpY = Math.cos(bodyAng) * flipSign;
+
+        // Torso spline blob
+        const rHip = (cat.state === 'sleep' || cat.state === 'loaf' ? 10.5 : 9.4) * CAT_SCALE;
+        const rSh = 8.4 * CAT_SCALE;
+        ctx.beginPath();
+        // Hip rump arc -> Back curve -> Shoulder -> Chest -> Belly -> Hip
+        ctx.moveTo(hipX - perpX * rHip * 0.2 - Math.cos(bodyAng) * rHip, hipY - perpY * rHip * 0.2 - Math.sin(bodyAng) * rHip);
+        ctx.quadraticCurveTo(
+          hipX - perpX * rHip * 1.15 - Math.cos(bodyAng) * rHip * 0.35,
+          hipY - perpY * rHip * 1.15 - Math.sin(bodyAng) * rHip * 0.35,
+          midX - perpX * (8.6 * CAT_SCALE - arch),
+          midY - perpY * (8.6 * CAT_SCALE - arch)
+        );
+        ctx.quadraticCurveTo(
+          shX - perpX * rSh * 1.05,
+          shY - perpY * rSh * 1.05,
+          shX + Math.cos(bodyAng) * rSh * 0.85,
+          shY + Math.sin(bodyAng) * rSh * 0.85
+        );
+        ctx.quadraticCurveTo(
+          shX + perpX * rSh * 1.0 + Math.cos(bodyAng) * rSh * 0.3,
+          shY + perpY * rSh * 1.0 + Math.sin(bodyAng) * rSh * 0.3,
+          midX + perpX * (8.2 * CAT_SCALE + arch * 0.5),
+          midY + perpY * (8.2 * CAT_SCALE + arch * 0.5)
+        );
+        ctx.quadraticCurveTo(
+          hipX + perpX * rHip * 1.05,
+          hipY + perpY * rHip * 1.05,
+          hipX - perpX * rHip * 0.2 - Math.cos(bodyAng) * rHip,
+          hipY - perpY * rHip * 0.2 - Math.sin(bodyAng) * rHip
+        );
+        ctx.closePath();
+        ctx.fill();
+
+        // Smooth hip & shoulder fullness circles (eliminates any pinch)
+        ctx.beginPath();
+        ctx.arc(hipX, hipY, rHip * 0.92, 0, Math.PI * 2);
+        ctx.arc(shX, shY, rSh * 0.92, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Neck bridge (seamless taper between shoulder & head)
+        fillTaperedRibbon([
+          { x: shX, y: shY, r: 6.4 * CAT_SCALE },
+          { x: (shX + headX) * 0.5, y: (shY + headY) * 0.5, r: 5.5 * CAT_SCALE },
+          { x: headX, y: headY + 2 * CAT_SCALE, r: 5.2 * CAT_SCALE },
+        ]);
+
+        // 4) Near-side limbs
+        const ikHR = solveIK2(hipX, hipY, sx(cat.pawHRx.x), sy(cat.pawHRy.x), L_h1, L_h2, flipSign);
+        const ikFR = solveIK2(shX, shY, sx(cat.pawFRx.x), sy(cat.pawFRy.x), L_f1, L_f2, -flipSign);
+        ctx.fillStyle = fillMain;
+        drawSeamlessLimb(hipX, hipY, ikHR.jx, ikHR.jy, ikHR.ex, ikHR.ey, 4.6 * CAT_SCALE, 2.8 * CAT_SCALE, 2.2 * CAT_SCALE);
+        drawSeamlessLimb(shX, shY, ikFR.jx, ikFR.jy, ikFR.ex, ikFR.ey, 4.0 * CAT_SCALE, 2.5 * CAT_SCALE, 2.1 * CAT_SCALE);
+
+        // 5) Head & Ears & Eyes
+        ctx.save();
+        ctx.translate(headX, headY);
+        ctx.rotate(cat.headTilt.x * flipSign);
+        ctx.scale(f, 1);
+
+        const hr = 8.4 * CAT_SCALE;
+        ctx.fillStyle = fillMain;
+
+        // Cranium + subtle cheek/muzzle silhouette
+        ctx.beginPath();
+        ctx.ellipse(0, 0, hr * 1.06, hr * 0.94, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(hr * 0.55, hr * 0.22, hr * 0.55, hr * 0.42, 0.12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Pointed expressive ears (flatten when annoyed/stalking)
+        const ef = cat.earFlat.x;
+        // Back ear
+        ctx.beginPath();
+        ctx.moveTo(hr * 0.05, -hr * 0.65);
+        ctx.lineTo(hr * (0.38 - ef * 0.5), -hr * (1.55 - ef * 0.65));
+        ctx.lineTo(hr * 0.62, -hr * 0.45);
+        ctx.closePath();
+        ctx.fill();
+        // Front ear
+        ctx.beginPath();
+        ctx.moveTo(-hr * 0.62, -hr * 0.52);
+        ctx.lineTo(-hr * (0.42 + ef * 0.65), -hr * (1.62 - ef * 0.68));
+        ctx.lineTo(hr * 0.14, -hr * 0.72);
+        ctx.closePath();
+        ctx.fill();
+
+        // Nighttime subtle moon rim-light along head top
+        if (sky === 'night') {
+          ctx.strokeStyle = 'rgba(186, 214, 255, 0.26)';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.arc(0, 0, hr * 0.96, -Math.PI * 0.85, -Math.PI * 0.15);
+          ctx.stroke();
+        }
+
+        // Expressive Eyes (Green / Gold / None)
+        if (cfg.eyeMode !== 'none') {
+          const openRatio = clamp(1 - cat.blinkProgress, 0, 1);
+          const eyeColor = cfg.eyeMode === 'green' ? '#a3e635' : '#facc15';
+          const ex = hr * 0.44;
+          const ey = -hr * 0.05;
+
+          if (openRatio > 0.16) {
+            const ew = 2.4 * CAT_SCALE;
+            const eh = 2.3 * CAT_SCALE * openRatio;
+            ctx.fillStyle = eyeColor;
+            ctx.beginPath();
+            ctx.ellipse(ex, ey, ew, eh, -0.08, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Slit pupil tracks mouse
+            const px = ex + cat.lookX.x * 0.9 * CAT_SCALE;
+            const py = ey + cat.lookY.x * 0.6 * CAT_SCALE;
+            ctx.fillStyle = '#09090d';
+            ctx.beginPath();
+            ctx.ellipse(px, py, 0.75 * CAT_SCALE, eh * 0.85, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Tiny specular glint
+            ctx.fillStyle = 'rgba(255,255,255,0.85)';
+            ctx.beginPath();
+            ctx.arc(ex - 0.5 * CAT_SCALE, ey - 0.55 * CAT_SCALE, 0.5 * CAT_SCALE, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (cat.happyTimer > 0) {
+            // Happy closed-eye curve (^ )
+            ctx.strokeStyle = eyeColor;
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.arc(ex, ey + 1.0, 2.0 * CAT_SCALE, Math.PI * 1.1, Math.PI * 1.9);
+            ctx.stroke();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================
+      // 7. Pointer & Click Events (Window-Scoped)
+      // =========================================================
+      function updatePointerFromEvent(e) {
+        const rect = glassFrame.getBoundingClientRect();
+        const nx = clamp(e.clientX - rect.left, 0, viewport.w);
+        const ny = clamp(e.clientY - rect.top, 0, viewport.h);
+        const now = performance.now();
+        const dt = Math.max(0.008, (now - pointer.lastMoveTime) / 1000);
+        pointer.vx = (nx - pointer.x) / dt;
+        pointer.vy = (ny - pointer.y) / dt;
+        pointer.speed = Math.min(900, Math.hypot(pointer.vx, pointer.vy));
+        pointer.x = nx;
+        pointer.y = ny;
+        pointer.lastMoveTime = now;
+      }
+
+      frameProxy.addEventListener('pointerenter', (e) => {
+        pointer.inside = true;
+        pointer.lastMoveTime = performance.now();
+        updatePointerFromEvent(e);
+        // 気まぐれモードなら3割の確率で無視ロール
+        cat.mouseIgnoreRoll = Math.random() < 0.3;
+      });
+
+      frameProxy.addEventListener('pointermove', (e) => {
+        pointer.inside = true;
+        updatePointerFromEvent(e);
+      });
+
+      frameProxy.addEventListener('pointerleave', () => {
+        pointer.inside = false;
+        pointer.speed = 0;
+        cat.mouseIgnoreRoll = false;
+      });
+
+      frameProxy.addEventListener('click', (e) => {
+        const rect = glassFrame.getBoundingClientRect();
+        const cx = e.clientX - rect.left;
+        const cy = e.clientY - rect.top;
+        const distToCat = Math.hypot(cx - cat.x, cy - (cat.y - 20 * CAT_SCALE));
+
+        if (cat.state === 'sleep' && distToCat < 46) {
+          // 寝ている黒猫をタップ → 姿勢のまま耳を伏せてしっぽをパタパタ
+          cat.annoyedTimer = 1.6;
+        } else if (distToCat < 54) {
+          // 撫で反応
+          cat.happyTimer = 1.8;
+          cat.squashY.v -= 2.2;
+        } else if (!cat.inAir && cat.state !== 'sleep') {
+          // 窓の別箇所をクリック → そっちへ興味津々で向かう
+          const shelf = getShelfMetrics();
+          if (cx > shelf.x && cy < shelf.topY + 14 && !cat.onShelf) {
+            cat.state = 'approach_shelf';
+            cat.walkTargetX = shelf.x - 26;
+          } else if (!cat.onShelf) {
+            cat.state = 'walk';
+            cat.walkTargetX = clamp(cx, 30, shelf.x - 24);
+          }
+        }
+      });
+
+      // =========================================================
+      // 8. Canvas Resize & 120Hz Main Loop
+      // =========================================================
+      function resizeCanvas() {
+        const rect = glassFrame.getBoundingClientRect();
+        viewport.w = Math.max(240, Math.round(rect.width));
+        viewport.h = Math.max(100, Math.round(rect.height));
+        viewport.dpr = Math.min(2, window.devicePixelRatio || 1);
+        canvas.width = Math.round(viewport.w * viewport.dpr);
+        canvas.height = Math.round(viewport.h * viewport.dpr);
+        ctx.setTransform(viewport.dpr, 0, 0, viewport.dpr, 0, 0);
+
+        const shelf = getShelfMetrics();
+        if (!cat.inAir) {
+          cat.y = cat.onShelf ? shelf.topY : shelf.groundY;
+          cat.x = cat.onShelf
+            ? clamp(cat.x, shelf.x + 20, shelf.x + shelf.w - 20)
+            : clamp(cat.x, 30, shelf.x - 24);
+        }
+      }
+
+      const ro = new ResizeObserver(resizeCanvas);
+      ro.observe(glassFrame);
+      resizeCanvas();
+      cat.x = Math.round(viewport.w * 0.42);
+      cat.y = getShelfMetrics().groundY;
+      initTailAtRoot();
+
+      const FIXED_DT = 1 / 120;
+      let acc = 0;
+      let lastTs = performance.now();
+      let rafId = 0;
+
+      function loop(now) {
+        const rawDt = Math.min(0.05, (now - lastTs) / 1000);
+        lastTs = now;
+
+        if (!document.hidden) {
+          // Decay pointer speed smoothly when mouse pauses inside window
+          if (now - pointer.lastMoveTime > 90) {
+            pointer.speed *= 0.85;
+          }
+
+          acc += rawDt;
+          while (acc >= FIXED_DT) {
+            updateBrain(FIXED_DT);
+            updatePostureAndTail(FIXED_DT);
+            acc -= FIXED_DT;
+          }
+
+          const sky = resolveSky();
+          drawBackground(now / 1000, sky);
+          drawBookshelf(rawDt);
+          drawCat(sky);
+        }
+          rafId = requestAnimationFrame(loop);
+      }
+        rafId = requestAnimationFrame(loop);
+
+
+
+        return () => {
+          cancelAnimationFrame(rafId);
+          ro.disconnect();
+          listeners.forEach(([type, fn, opts]) => {
+            glassFrame.removeEventListener(type, fn, opts);
+          });
+        };
+      }, []);
+
+      return (
+        <div
+          className="cat-window-card"
+          title={`習得済み単語: ${totalMasteredWords.toLocaleString()} / ${totalAllWords.toLocaleString()} 語（100語ごとに本棚の本が1冊増えます）`}
+        >
+          <div className="cat-glass-frame" ref={glassFrameRef} aria-label="黒猫の出窓">
+            <canvas ref={canvasRef} />
+          </div>
+          <div className="cat-sill" />
+        </div>
+      );
+    }
+
     // --- DECK LIST VIEW ---
     function DeckListView({
       decks,
@@ -1932,22 +3363,11 @@
               </div>
             </button>
 
-            {/* 学習済単語の総数 */}
-            <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex items-center justify-between">
-              <div>
-                <span className="text-xs font-bold text-slate-500 block">学習済単語の総数</span>
-                <div className="flex items-baseline space-x-1.5 mt-0.5">
-                  <span className="text-2xl font-black text-emerald-600">{totalMasteredWords.toLocaleString()}</span>
-                  <span className="text-xs font-bold text-slate-500">/ {totalAllWords.toLocaleString()} 単語</span>
-                </div>
-                <span className="text-[11px] text-slate-400">
-                  全体の習得率: <strong className="text-emerald-600">{overallPercent}%</strong>
-                </span>
-              </div>
-              <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl shrink-0">
-                📚
-              </div>
-            </div>
+            {/* 黒猫の出窓（総学習済単語と本棚連動） */}
+            <CatWindowCard
+              totalMasteredWords={totalMasteredWords}
+              totalAllWords={totalAllWords}
+            />
           </div>
 
           {/* Top Banner */}
