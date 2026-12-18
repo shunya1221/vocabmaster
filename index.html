@@ -1116,6 +1116,9 @@
       const [hasUnsyncedChanges, setHasUnsyncedChanges] = useState(false);
 
       const isCloudReadyRef = useRef(false);
+      const isSyncingRef = useRef(false);
+      const latestUserRef = useRef(user);
+      latestUserRef.current = user;
       const latestDecksRef = useRef(decks);
       latestDecksRef.current = decks;
       const latestStreakRef = useRef(streak);
@@ -1158,9 +1161,11 @@
       };
 
       // 手動・1時間毎の統合クラウド同期処理
+// 手動・1時間毎の統合クラウド同期処理
       const performCloudSync = async ({ forceAll = false, silent = false } = {}) => {
-        if (!user || !isCloudReadyRef.current || !window.FirebaseBridge) return;
-        if (isSyncing) return;
+        const currentUser = latestUserRef.current;
+        if (!currentUser || !isCloudReadyRef.current || !window.FirebaseBridge) return;
+        if (isSyncingRef.current) return;
 
         const hasWork =
           forceAll ||
@@ -1175,30 +1180,31 @@
           return;
         }
 
+        isSyncingRef.current = true;
         setIsSyncing(true);
         try {
           const fb = window.FirebaseBridge;
 
           if (forceAll) {
-            await fb.saveAllDecksToCloud(user.uid, latestDecksRef.current);
+            await fb.saveAllDecksToCloud(currentUser.uid, latestDecksRef.current);
             dirtyDeckIdsRef.current.clear();
           } else if (dirtyDeckIdsRef.current.size > 0) {
             const targetIds = new Set(dirtyDeckIdsRef.current);
             const decksToSave = latestDecksRef.current.filter(d => targetIds.has(d.id));
             if (decksToSave.length > 0) {
-              await fb.saveAllDecksToCloud(user.uid, decksToSave);
+              await fb.saveAllDecksToCloud(currentUser.uid, decksToSave);
             }
             targetIds.forEach(id => dirtyDeckIdsRef.current.delete(id));
           }
 
           if (deletedDeckIdsRef.current.size > 0) {
             const delIds = Array.from(deletedDeckIdsRef.current);
-            await fb.deleteAllDecksFromCloud(user.uid, delIds);
+            await fb.deleteAllDecksFromCloud(currentUser.uid, delIds);
             delIds.forEach(id => deletedDeckIdsRef.current.delete(id));
           }
 
           if (forceAll || streakDirtyRef.current) {
-            await fb.saveStreakToCloud(user.uid, latestStreakRef.current, latestHistoryRef.current);
+            await fb.saveStreakToCloud(currentUser.uid, latestStreakRef.current, latestHistoryRef.current);
             streakDirtyRef.current = false;
           }
 
@@ -1210,6 +1216,7 @@
             alert('クラウド同期に失敗しました。通信環境を確認してください。');
           }
         } finally {
+          isSyncingRef.current = false;
           setIsSyncing(false);
         }
       };
@@ -1444,13 +1451,13 @@
         }
       };
 
-      const handleFinishStudy = (updatedCards, reviewedCountInSession = 1) => {
-        if (!activeDeckId) return;
+const handleFinishStudy = (updatedCards, reviewedCountInSession = 1, targetDeckId = activeDeckId) => {
+        if (!targetDeckId) return;
         const nextDecks = latestDecksRef.current.map(d =>
-          d.id === activeDeckId ? { ...d, cards: updatedCards } : d
+          d.id === targetDeckId ? { ...d, cards: updatedCards } : d
         );
         applyLocalDecks(nextDecks);
-        dirtyDeckIdsRef.current.add(activeDeckId);
+        dirtyDeckIdsRef.current.add(targetDeckId);
 
         const today = getTodayDateStr();
         const addCount = Math.max(1, Number(reviewedCountInSession || 1));
@@ -1460,8 +1467,11 @@
           [today]: (latestHistoryRef.current[today] || 0) + addCount
         };
         applyLocalStreakAndHistory(nextStreak, nextHistory);
-      };
 
+        // 学習終了時にクラウドへ自動保存
+        performCloudSync({ silent: true });
+      };
+      
       const handleStartStudyWithConfig = (filter, mode) => {
         setStudyFilter(filter);
         setStudyMode(mode);
@@ -3812,6 +3822,29 @@
       const hasChangesRef = useRef(false);
       const unflushedReviewCountRef = useRef(0);
 
+const localAllCardsRef = useRef(localAllCards);
+      localAllCardsRef.current = localAllCards;
+
+      const onFinishStudyRef = useRef(onFinishStudy);
+      onFinishStudyRef.current = onFinishStudy;
+
+      useEffect(() => {
+        const flushIfNeeded = () => {
+          if (hasChangesRef.current) {
+            hasChangesRef.current = false;
+            const countToFlush = unflushedReviewCountRef.current;
+            unflushedReviewCountRef.current = 0;
+            onFinishStudyRef.current(localAllCardsRef.current, countToFlush, deck.id);
+          }
+        };
+
+        window.addEventListener('beforeunload', flushIfNeeded);
+        return () => {
+          window.removeEventListener('beforeunload', flushIfNeeded);
+          flushIfNeeded();
+        };
+      }, [deck.id]);
+      
       const [cards, setCards] = useState(() => {
         const base = Array.isArray(deck.cards) ? deck.cards : [];
         if (studyFilter === 'unmastered') return base.filter(c => c && !c.mastered);
