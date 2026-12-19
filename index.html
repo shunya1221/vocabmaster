@@ -3307,18 +3307,14 @@ const handleFinishStudy = (updatedCards, reviewedCountInSession = 1, targetDeckI
         };
       }, []);
 
-      return (
-        <div
-          className="cat-window-card"
-          title={`習得済み単語: ${totalMasteredWords.toLocaleString()} / ${totalAllWords.toLocaleString()} 語（100語ごとに本棚の本が1冊増えます）`}
-        >
+return (
+        <div className="cat-window-card">
           <div className="cat-glass-frame" ref={glassFrameRef} aria-label="黒猫の出窓">
             <canvas ref={canvasRef} />
           </div>
           <div className="cat-sill" />
         </div>
-      );
-    }
+      );    }
 
     // --- DECK LIST VIEW ---
     function DeckListView({
